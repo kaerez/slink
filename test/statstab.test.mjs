@@ -262,7 +262,7 @@ section('who followed them, once the records are on');
      page.includes('Operating system') && page.includes('Windows') && page.includes('iOS'));
   ok('crawlers are counted apart from people', page.includes('Likely people'));
   ok('the table names the link each arrival was on',
-     page.includes('<th>Link</th>'), 'no link column');
+     page.includes('sort=link') && page.includes('>Link</a>'), 'no link column');
   ok('and the hour and weekday shapes are drawn',
      page.includes('Hour of the day') && page.includes('Day of the week'));
 }
@@ -625,6 +625,138 @@ section('every cell is a way in, every list has an end, and a word finds a row')
   ok('and drops the typed term', !clearHref.includes('q='), clearHref);
   ok('a wide screen is used rather than left empty beside the table',
      page.includes('class="wrap roomy"'), 'the statistics screen kept the narrow measure');
+}
+
+section('a value can be left out, and the table read in an order somebody chose');
+{
+  const seen = new Harness();
+  await seen.signIn('root@pontera.com');
+  await setSettings(
+    { hitLogEnabled: '1', hitRetentionDays: '14', hitIp: 'full', hitReferrer: '1', hitClient: '1' },
+    seen
+  );
+  await mkLink(seen, { path: 'deploy', target: 'https://example.com/deploy' });
+
+  const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36';
+  const arrive = (org, ip, country = 'US') =>
+    seen.req('https://ptra.cc/deploy', {
+      country,
+      cf: { continent: 'NA', city: 'Boston', asOrganization: org, colo: 'BOS' },
+      headers: { 'User-Agent': UA, 'Accept-Language': 'en-GB,en', 'CF-Connecting-IP': ip },
+    });
+
+  // Three networks, and addresses whose numeric order is not their
+  // alphabetical one: .9 reads after .20 as text and before it as an
+  // address, which is the whole point of sorting a column of addresses.
+  await arrive('Zebra Net', '198.51.100.20');
+  await arrive('Alpha Net', '198.51.100.9');
+  await arrive('Middle Net', '203.0.113.7');
+
+  const body = (html) => html.slice(html.indexOf('<tbody>'), html.indexOf('</tbody>'));
+  // One value per row, read off that row's own drill-down link. The
+  // lookbehind matters: a screen leaving a network out carries `xn=` on
+  // every cell of every row, and `n=` on its own is inside it.
+  const cells = (html, param, chars) =>
+    body(html)
+      .split('<tr>')
+      .slice(1)
+      .map((tr) => (tr.match(new RegExp('(?<![a-zA-Z])' + param + '=([' + chars + ']+)')) || [])[1])
+      .filter(Boolean)
+      .map((v) => v.replace(/\+/g, ' '));
+  const nets = (html) => cells(html, 'n', 'A-Za-z+');
+  const addrs = (html) => cells(html, 'i', '0-9.');
+  const firstHeading = (html) => {
+    const head = html.slice(html.indexOf('<thead>'), html.indexOf('</thead>'));
+    return head.slice(0, head.indexOf('</th>'));
+  };
+  const panelOf = (html, title) => {
+    const start = html.indexOf('<h3>' + title + '</h3>');
+    if (start < 0) return '';
+    const list = html.indexOf('</ul>', start);
+    return list < 0 ? '' : html.slice(start, html.indexOf('</div>', list));
+  };
+
+  // (d) Leaving a value out.
+  const plain = await tabAt(seen, '');
+  const network = panelOf(plain, 'Network');
+  ok('every bar offers a way to take its value out of the question',
+     network.includes('class="bl-off"') && network.includes('xn=Zebra+Net'),
+     'no way to leave a value out');
+  ok('and says so in words, for a reader who cannot see the sign',
+     network.includes('aria-label="Leave out Zebra Net"'), 'the control is a bare glyph');
+  ok('a breakdown with one value and nothing else does not offer it, because it could only empty the screen',
+     !panelOf(plain, 'Continent').includes('class="bl-off"'),
+     'a control that can do nothing was drawn');
+
+  const without = await tabAt(seen, '?xn=Zebra+Net');
+  ok('the rows holding that value go', !nets(without).includes('Zebra Net'), nets(without).join(','));
+  ok('and the rest stay',
+     nets(without).includes('Alpha Net') && nets(without).includes('Middle Net'), nets(without).join(','));
+  ok('the screen says what it is leaving out', without.includes('Not network'), 'no chip for it');
+  const chipBack = (html, kind) => {
+    const at = html.indexOf('>' + kind + '</span>');
+    return at < 0 ? '' : (html.slice(at).match(/class="chip-x" href="([^"]*)"/) || [])[1] || '';
+  };
+  ok('and that chip is the way back, putting only its own value back',
+     chipBack(without, 'Not network') === '/admin/stats',
+     chipBack(without, 'Not network') || 'no chip to click');
+
+  const two = await tabAt(seen, '?xn=Zebra+Net&xn=Alpha+Net');
+  ok('two values can be left out at once',
+     nets(two).join(',') === 'Middle Net', nets(two).join(','));
+  ok('a chip among several puts back only itself',
+     chipBack(two, 'Not network').includes('xn=Alpha+Net') &&
+       !chipBack(two, 'Not network').includes('Zebra'),
+     chipBack(two, 'Not network'));
+
+  ok('taking a value out while narrowed to it takes it off both lists at once',
+     panelOf(await tabAt(seen, '?n=Zebra+Net&n=Alpha+Net'), 'Network')
+       .includes('xn=Zebra+Net&amp;n=Alpha+Net'),
+     'excluding a chosen value would have asked for an empty screen');
+  ok('and a form submission carries what the screen is leaving out',
+     without.includes('name="xn" value="Zebra Net"'), 'a date range would have widened the screen');
+
+  // (e) Reading the table in an order.
+  ok('a heading is the control that sorts by its column',
+     plain.includes('sort=network') && plain.includes('>Network<'), 'no sortable headings');
+  ok('the column in force says which way round it is',
+     plain.includes('aria-sort="descending"') && plain.includes('class="sorted"'),
+     'nothing said how the table was ordered');
+  ok('the heading in force offers the other way round',
+     firstHeading(plain).includes('sort=when&amp;ord=asc'), firstHeading(plain));
+  const flipped = firstHeading(await tabAt(seen, '?sort=when&ord=asc'));
+  ok('and asking for the default order back drops the parameters rather than spelling them out',
+     (flipped.match(/href="([^"]*)"/) || [])[1] === '/admin/stats',
+     flipped);
+
+  const byNet = await tabAt(seen, '?sort=network&ord=asc');
+  ok('a text column reads A to Z',
+     nets(byNet).join(',') === 'Alpha Net,Middle Net,Zebra Net', nets(byNet).join(','));
+  ok('and the heading then offers the other way round',
+     byNet.includes('sort=network&amp;ord=desc'), 'the heading did not flip');
+  const byNetDesc = await tabAt(seen, '?sort=network&ord=desc');
+  ok('which reverses it',
+     nets(byNetDesc).join(',') === 'Zebra Net,Middle Net,Alpha Net', nets(byNetDesc).join(','));
+
+  const byIp = await tabAt(seen, '?sort=visitor&ord=asc');
+  ok('an address column is ordered as addresses and not as words',
+     addrs(byIp).join(',') === '198.51.100.9,198.51.100.20,203.0.113.7', addrs(byIp).join(','));
+
+  ok('re-ordering starts at the first page rather than wherever the reader was',
+     !/sort=network[^"]*&amp;page=/.test(plain), 'a heading kept the page number');
+
+  // The order is how the screen is being read, not what it holds.
+  const mixed = await tabAt(seen, '?sort=network&ord=asc&xn=Zebra+Net');
+  const clearHref = (mixed.match(/href="([^"]*)"[^>]*>Clear</) || [])[1] || '';
+  ok('clearing the filters keeps the order', clearHref.includes('sort=network'), clearHref || 'no clear link');
+  ok('and drops what was being left out', !clearHref.includes('xn='), clearHref);
+
+  const csv = await (await seen.req('https://ptra.dev/admin/stats.csv?sort=network&ord=asc')).text();
+  const col = csv.split('\n')[0].split(',').map((c) => c.replace(/"/g, '')).indexOf('Network');
+  ok('and the export comes out in the order the screen was in',
+     csv.split('\n').slice(1, 4).map((l) => (l.split(',')[col] || '').replace(/"/g, '')).join(',') ===
+       'Alpha Net,Middle Net,Zebra Net',
+     csv.split('\n').slice(1, 4).map((l) => l.split(',')[col]).join(','));
 }
 
 console.log('\nstatistics tab: ' + passed + ' passed, ' + failed + ' failed');

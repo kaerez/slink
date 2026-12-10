@@ -170,7 +170,14 @@ nav.main a[aria-current=page]{background:var(--bg);color:var(--ink);font-weight:
 .barlist .bl-bar rect{fill:var(--accent,currentColor);opacity:.75}
 .barlist .rest .bl-bar rect{opacity:.35}
 .barlist .rest .bl-label{color:var(--muted)}
-.barlist .bl-n{font-variant-numeric:tabular-nums;color:var(--muted)}
+.barlist .bl-n{font-variant-numeric:tabular-nums;color:var(--muted);text-align:right}
+/* The way to take a value out of the question, beside that value's figure.
+   Quiet until it is wanted: it is on every row and must not compete with
+   the numbers it sits next to. */
+.barlist .bl-off{display:inline-block;width:16px;line-height:16px;text-align:center;
+  border-radius:4px;color:var(--muted);text-decoration:none;font-size:15px}
+.barlist .bl-off:hover,.barlist .bl-off:focus{color:var(--bg);background:var(--accent)}
+.barlist .bl-off:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .barlist .bl-pct{opacity:.7}
 .barlist .bl-label a{color:inherit;text-decoration:none;border-bottom:1px dotted var(--line)}
 .barlist .bl-label a:hover,.barlist .bl-label a:focus{color:var(--accent);border-bottom-color:var(--accent)}
@@ -389,6 +396,14 @@ td.addr,td.addr a{text-align:left;overflow-wrap:anywhere;
   border-bottom:1px dotted color-mix(in srgb,var(--line) 70%,transparent)}
 .cards-sm td a:hover,.cards-sm td a:focus{color:var(--accent);border-bottom-color:var(--accent)}
 .cards-sm td a:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:2px}
+/* A heading is the control that sorts by its column, so it reads as a
+   heading and not as a link, with the arrow saying which way round it is.
+   The arrow is spaced away from the word rather than glued to it. */
+.cards-sm th a{color:inherit;text-decoration:none;white-space:nowrap}
+.cards-sm th a:hover,.cards-sm th a:focus{color:var(--accent)}
+.cards-sm th a:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:2px}
+.cards-sm th[aria-sort] a{color:var(--accent)}
+.cards-sm th .sorted{margin-left:4px;font-size:11px}
 /* The row under a table: paging on the left, size and export on the right. */
 .tablefoot{display:flex;gap:9px;flex-wrap:wrap;align-items:center;margin-top:14px}
 .tablefoot .grow{flex:1 1 auto;min-width:0}

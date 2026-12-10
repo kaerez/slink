@@ -36,7 +36,9 @@ import {
   listArrivals,
   matches,
   parseFilter,
+  parseSort,
   rangeDays,
+  sortRows,
   summarize,
   TABLE_ROWS,
   TABLE_SIZES,
@@ -216,7 +218,7 @@ function hrefFor(params, changes = {}, { csv = false } = {}) {
  */
 function clearHref(params) {
   const keep = new URLSearchParams();
-  for (const name of ['scope', 'host', 'dir', 'win', 'from', 'to', 'rows', 'all']) {
+  for (const name of ['scope', 'host', 'dir', 'win', 'from', 'to', 'rows', 'all', 'sort', 'ord']) {
     // `host` can be answered several times over, so every answer is kept.
     for (const value of params.getAll(name)) {
       if (value) keep.append(name, value);
@@ -252,9 +254,10 @@ async function gather(ctx) {
 
   const policy = hitPolicy(cfg);
   const filter = parseFilter(url.searchParams);
+  const sort = parseSort(url.searchParams);
 
   if (!policy.enabled) {
-    return { chosen, hosts, dir, authority, scope, links, truncated, policy, filter,
+    return { chosen, hosts, dir, authority, scope, links, truncated, policy, filter, sort,
       all: [], rows: [], scanned: 0, more: false };
   }
 
@@ -280,7 +283,10 @@ async function gather(ctx) {
     policy,
     filter,
     all: log.rows,
-    rows: filtered(filter) ? log.rows.filter((r) => matches(r, filter)) : log.rows,
+    sort,
+    // Ordered here rather than in the page, so what is exported is in the
+    // order it was being looked at.
+    rows: sortRows(filtered(filter) ? log.rows.filter((r) => matches(r, filter)) : log.rows, sort),
     scanned: log.scanned,
     more: log.more,
   };
@@ -505,7 +511,7 @@ ${facetCards(sum, { href, filter, wide: true, showIp, ipMode: policy.ip, full })
   <p class="hint">Newest first${
           page.pages > 1 ? `, ${page.from + 1} to ${page.to} of ${page.total}` : ''
         }. Times are UTC.${esc(addressNote(policy.ip))}</p>
-  ${arrivalsTable(page.slice, { href, showIp, wide: true })}
+  ${arrivalsTable(page.slice, { href, sort: data.sort, showIp, wide: true })}
   ${tableActions({ href, shown: tableRows, page, csvHref: hrefFor(params, {}, { csv: true }) })}
   <p class="note">The CSV holds every arrival this screen is showing, not just the rows in the
   table, and names the link each one belongs to.</p>

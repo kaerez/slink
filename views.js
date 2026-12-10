@@ -436,11 +436,23 @@ export function barList(entries, { total = 0, empty = 'Nothing recorded.' } = {}
       const label = e.href
         ? `<a href="${esc(e.href)}">${esc(e.label)}</a>`
         : esc(e.label);
+      // A minus sign rather than a cross: this takes one value out of the
+      // question, it does not delete anything. It rides in the figures
+      // cell rather than in a column of its own, because a fourth track
+      // costs every panel its gap as well as its width, and the narrow
+      // ones have neither to spare.
+      const off = e.off
+        ? ` <a class="bl-off" href="${esc(e.off)}" title="${esc(
+            'Leave out ' + e.label
+          )}" aria-label="${esc('Leave out ' + e.label)}">\u2212</a>`
+        : '';
       return `<li${cls ? ` class="${cls}"` : ''}>
       <span class="bl-label" title="${esc(e.title || e.label)}">${label}</span>
       <span class="bl-bar"><svg viewBox="0 0 100 8" preserveAspectRatio="none" aria-hidden="true"
         ><rect x="0" y="0" width="${esc(width)}" height="8" rx="2"></rect></svg></span>
-      <span class="bl-n">${esc(e.n)}${total ? ` <span class="bl-pct">${esc(share)}%</span>` : ''}</span>
+      <span class="bl-n">${esc(e.n)}${
+        total ? ` <span class="bl-pct">${esc(share)}%</span>` : ''
+      }${off}</span>
     </li>`;
     })
     .join('');
