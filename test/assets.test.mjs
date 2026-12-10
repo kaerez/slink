@@ -69,9 +69,13 @@ ok('logo carries no script', !/<script|javascript:|onload=/i.test(LOGO_SVG));
 // - the label took the lot and every bar was sized to nothing. It did
 // exactly that, and no string test caught it, so here is the string test.
 {
-  const bars = CSS.slice(CSS.indexOf('.barlist li{'), CSS.indexOf('.barlist .bl-bar{'));
+  const bars = CSS.slice(CSS.indexOf('.barlist{'), CSS.indexOf('.barlist .bl-bar{'));
   ok('a bar keeps a width it cannot be squeezed below',
      bars.includes('minmax(48px,1fr)'), bars);
+  ok('and every bar in one breakdown starts where the others do',
+     /\.barlist\{[^}]*grid-template-columns:/.test(CSS) &&
+       /\.barlist li\{display:contents\}/.test(CSS),
+     'a grid per row sizes its own label column and leaves the bars ragged');
   ok('and the label beside it is never capped at a fixed measure',
      !/grid-template-columns:minmax\(0,\d+em\)/.test(CSS),
      'a label track with an em maximum can starve the bar');

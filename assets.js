@@ -152,11 +152,15 @@ nav.main a[aria-current=page]{background:var(--bg);color:var(--ink);font-weight:
   text-align:center;overflow:visible}
 .cols-axis span{white-space:nowrap;min-width:0}
 .cols-axis span:empty{visibility:hidden}
-/* A breakdown: label, bar, count. The grid is what keeps the bars lined up
-   when the labels are of wildly different lengths. */
-.barlist{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:6px}
-.barlist li{display:grid;grid-template-columns:minmax(0,auto) minmax(48px,1fr) auto;
-  gap:10px;align-items:center;font-size:13px}
+/* A breakdown: label, bar, count. One grid for the whole list rather than
+   one per row, so the rows share its tracks and every bar in a breakdown
+   starts at the same place however long the label above or below it is.
+   A row of its own would size its own label column and leave the bars
+   ragged. */
+.barlist{list-style:none;margin:8px 0 0;padding:0;display:grid;
+  grid-template-columns:minmax(0,auto) minmax(48px,1fr) auto;
+  gap:6px 10px;align-items:center;font-size:13px}
+.barlist li{display:contents}
 /* A label wraps to a second line rather than ending in an ellipsis: these
    are country names, referrers and addresses, and half of one of those
    tells the reader nothing they can act on. */
