@@ -12,6 +12,8 @@
 import { Harness } from './harness.js';
 import {
   DEFAULT_RANGE,
+  FACETS,
+  NONE,
   FULL_TOP,
   MAX_PICKS,
   browserClass,
@@ -27,10 +29,12 @@ import {
   momentEnd,
   momentStart,
   parseFilter,
+  parseSort,
   platformClass,
   pseudonym,
   rangeDays,
   referrerHost,
+  sortRows,
   summarize,
   whereFrom,
 } from '../hits.js';
@@ -652,6 +656,106 @@ section('a breakdown can be asked for in full');
      whole.facets.network[whole.facets.network.length - 1].rest === true);
   ok('the breakdowns nobody asked about are untouched',
      whole.facets.browser.length === few.facets.browser.length);
+}
+
+section('a filter can leave a value out as well as narrow to one');
+{
+  const rowOf = (over) => ({
+    t: 1764547200, c: 'US', e: 'NA', y: 'Boston', g: 'MA', n: 'Example Cable',
+    d: 'desktop', p: 'Windows', b: 'Chrome', l: 'en', f: '', s: '', o: 'BOS',
+    i: '198.51.100.9', x: 0, h: 'ptra.cc', w: 'eng/deploy', ...over,
+  });
+  const f = (q) => parseFilter(new URLSearchParams(q));
+
+  const not = f('xn=Example+Cable');
+  ok('an excluded value is read off the query string',
+     JSON.stringify(not.bans.network) === JSON.stringify(['Example Cable']),
+     JSON.stringify(not.bans));
+  ok('and leaving something out is itself a filter', filtered(not));
+  ok('a screen that asks for nothing is not filtered', !filtered(f('')));
+  ok('the row holding it is left out', !matches(rowOf({}), not));
+  ok('and every other row stays', matches(rowOf({ n: 'Other Net' }), not));
+
+  const two = f('xn=Example+Cable&xn=Other+Net');
+  ok('several exclusions of one facet are all applied at once',
+     !matches(rowOf({}), two) && !matches(rowOf({ n: 'Other Net' }), two) &&
+       matches(rowOf({ n: 'Third Net' }), two));
+  ok('and a value named twice counts once', f('xn=A&xn=A').bans.network.length === 1);
+
+  const caps = new URLSearchParams();
+  for (let i = 0; i < MAX_PICKS + 9; i++) caps.append('xn', 'Net ' + i);
+  ok('a query string cannot name more than the cap',
+     parseFilter(caps).bans.network.length === MAX_PICKS,
+     String(parseFilter(caps).bans.network.length));
+  ok('and one value cannot be longer than the cap',
+     parseFilter(new URLSearchParams('xn=' + 'a'.repeat(400))).bans.network[0].length === 120);
+
+  const blank = f('xy=' + encodeURIComponent(NONE));
+  ok('the value that is absent can be left out like any other',
+     !matches(rowOf({ y: '', g: '' }), blank) && matches(rowOf({}), blank));
+
+  ok('leaving a value out beats asking for it, rather than one quietly winning',
+     !matches(rowOf({}), f('n=Example+Cable&xn=Example+Cable')));
+  ok('a facet can be narrowed and another one pruned at the same time',
+     matches(rowOf({}), f('c=US&xb=Safari')) &&
+       !matches(rowOf({ b: 'Safari' }), f('c=US&xb=Safari')));
+  ok('every facet has an exclusion parameter of its own, and no two share one',
+     new Set(FACETS.map((x) => x.not)).size === FACETS.length &&
+       FACETS.every((x) => x.not === 'x' + x.param));
+  ok('and none of them collides with the parameter that narrows',
+     FACETS.every((x) => !FACETS.some((y) => y.param === x.not)));
+}
+
+section('the arrivals can be read in an order somebody chose');
+{
+  const at = (t, over) => ({
+    t, c: 'US', e: 'NA', y: '', g: '', n: 'Zebra Net', d: '', p: '', b: '',
+    l: '', f: '', s: '', o: '', i: '', x: 0, h: 'ptra.cc', w: 'eng/deploy', ...over,
+  });
+  const S = (q) => parseSort(new URLSearchParams(q));
+
+  ok('nothing asked for is the newest first', S('').key === 'when' && S('').desc === true);
+  ok('a column names the facet it sorts by', S('sort=network').key === 'network');
+  ok('and a column that is not one falls back rather than emptying the screen',
+     S('sort=nonsense').key === 'when');
+  ok('text starts at A rather than at Z', S('sort=network').desc === false);
+  ok('but the way round can be asked for', S('sort=network&ord=desc').desc === true);
+  ok('and time can be read oldest first', S('sort=when&ord=asc').desc === false);
+
+  const rows = [
+    at(300, { n: 'Zebra Net', i: '198.51.100.20' }),
+    at(100, { n: 'Alpha Net', i: '2a06:c701::1' }),
+    at(200, { n: 'Middle Net', i: '198.51.100.9' }),
+    at(250, { n: 'alpha net', i: '203.0.113.7' }),
+  ];
+  const order = (sort, read) => sortRows(rows, sort).map(read).join(',');
+
+  ok('newest first is what the table has by default',
+     order(S(''), (r) => r.t) === '300,250,200,100');
+  ok('and oldest first is one click away',
+     order(S('sort=when&ord=asc'), (r) => r.t) === '100,200,250,300');
+  ok('a text column reads A to Z, and two spellings of one name sort together',
+     order(S('sort=network&ord=asc'), (r) => r.n) === 'alpha net,Alpha Net,Middle Net,Zebra Net',
+     order(S('sort=network&ord=asc'), (r) => r.n));
+  ok('and Z to A the other way round, the newest of a tie still first',
+     order(S('sort=network&ord=desc'), (r) => r.n) === 'Zebra Net,Middle Net,alpha net,Alpha Net',
+     order(S('sort=network&ord=desc'), (r) => r.n));
+  ok('an address is ordered as an address and not as a word',
+     order(S('sort=visitor&ord=asc'), (r) => r.i) ===
+       '198.51.100.9,198.51.100.20,203.0.113.7,2a06:c701::1',
+     order(S('sort=visitor&ord=asc'), (r) => r.i));
+  ok('which the other way round still is',
+     order(S('sort=visitor&ord=desc'), (r) => r.i) ===
+       '2a06:c701::1,203.0.113.7,198.51.100.20,198.51.100.9');
+
+  const tied = [at(100, { n: 'Same' }), at(300, { n: 'Same' }), at(200, { n: 'Same' })];
+  ok('rows that answer the same keep the newest of them first',
+     sortRows(tied, S('sort=network&ord=asc')).map((r) => r.t).join(',') === '300,200,100');
+
+  const before = rows.map((r) => r.t).join(',');
+  sortRows(rows, S('sort=network&ord=asc'));
+  ok('ordering the table leaves the rows the breakdowns were counted from alone',
+     rows.map((r) => r.t).join(',') === before);
 }
 
 console.log(`\nhits: ${passed} passed, ${failed} failed`);

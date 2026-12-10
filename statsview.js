@@ -22,10 +22,12 @@
 import {
   channelOf,
   DEFAULT_RANGE,
+  DEFAULT_SORT,
   FACET_BY_KEY,
   FACETS,
   facetLabel,
   FULL_TOP,
+  naturalDesc,
   NONE,
   RANGE_BY_KEY,
   RANGES,
@@ -96,10 +98,15 @@ export function facetPanel(
   f,
   entries,
   total,
-  { href, chosen = [], note = '', expanded = false, full = [] }
+  { href, chosen = [], banned = [], note = '', expanded = false, full = [] }
 ) {
   const picked = chosen || [];
+  const out = banned || [];
   const rest = (entries || []).some((e) => e.rest);
+  // A breakdown with one value and nothing else is every arrival in view
+  // answering the same way, so leaving that value out could only empty the
+  // screen. A control that can do nothing useful is not drawn.
+  const sole = !rest && (entries || []).length <= 1;
   const rows = (entries || []).map((e) => {
     if (e.rest) return e;
     const value = e.value === '' ? NONE : e.value;
@@ -116,6 +123,15 @@ export function facetPanel(
       title: on
         ? 'Stop narrowing to ' + e.label
         : (picked.length ? 'Also include ' : 'Narrow to ') + e.label,
+      // Leaving a value out while also asking for it would describe an
+      // empty screen, so taking it out takes it off both lists at once.
+      off: sole
+        ? undefined
+        : href({
+            [f.not]: out.concat([value]),
+            [f.param]: picked.filter((v) => v !== value),
+            page: null,
+          }),
     };
   });
   // The biggest few are what a glance is for, but the value somebody came
@@ -157,6 +173,17 @@ export function filterChips(filter, href) {
       });
     }
   }
+  for (const f of FACETS) {
+    const values = filter.bans[f.key];
+    if (values === undefined) continue;
+    for (const value of values) {
+      out.push({
+        kind: 'Not ' + f.title.toLowerCase(),
+        label: value === NONE ? f.blank : facetLabel(f, value),
+        href: href({ [f.not]: values.filter((v) => v !== value), page: null }),
+      });
+    }
+  }
   if (filter.win !== DEFAULT_RANGE) {
     out.push({
       kind: 'Period',
@@ -194,7 +221,10 @@ export function filterForm({ action, carry = '', filter, clearHref = '', extra =
   // in the control would be the one that lost.
   const skip = new Set(except);
   const kept = FACETS.filter((f) => !skip.has(f.key))
-    .flatMap((f) => (filter.picks[f.key] || []).map((v) => hidden(f.param, v)))
+    .flatMap((f) => [
+      ...(filter.picks[f.key] || []).map((v) => hidden(f.param, v)),
+      ...(filter.bans[f.key] || []).map((v) => hidden(f.not, v)),
+    ])
     .join('');
   // A datetime box will not show a bare date, and a screen from before
   // there were times in this filter carries bare dates. Widen them to the
@@ -330,6 +360,7 @@ export function facetCards(
     facetPanel(facet(key), sum.facets[key], sum.total, {
       href,
       chosen: chosen(key),
+      banned: filter.bans[key] || [],
       note,
       expanded: full.includes(key),
       full,
@@ -381,7 +412,43 @@ export function facetCards(
  * with nothing in it is an em dash and not a link: there is nowhere for it
  * to go that the reader meant.
  */
-export function arrivalsTable(rows, { href, showIp = false, wide = false }) {
+export function arrivalsTable(
+  rows,
+  { href, sort = { key: DEFAULT_SORT, desc: true }, showIp = false, wide = false }
+) {
+  // A heading is a link to the same screen ordered by its column. The
+  // column already being sorted by flips; any other starts the way round
+  // that column reads naturally. Re-ordering moves rows between pages, so
+  // it starts at the first one.
+  const way = (key, desc) =>
+    key === DEFAULT_SORT
+      ? desc
+        ? 'newest first'
+        : 'oldest first'
+      : (facet(key) || {}).sortAs === 'ip'
+        ? desc
+          ? 'highest address first'
+          : 'lowest address first'
+        : desc
+          ? 'Z to A'
+          : 'A to Z';
+  const head = (label, key) => {
+    const on = sort.key === key;
+    const next = on ? !sort.desc : naturalDesc(key);
+    // The default order is what the screen has with no parameters at all,
+    // so asking for it again drops them rather than spelling them out.
+    const plain = key === DEFAULT_SORT && next;
+    return `<th${on ? ` aria-sort="${sort.desc ? 'descending' : 'ascending'}"` : ''}><a href="${esc(
+      href({
+        sort: plain ? null : key,
+        ord: plain ? null : next ? 'desc' : 'asc',
+        page: null,
+      })
+    )}" title="${esc('Sort by ' + label.toLowerCase() + ', ' + way(key, next))}">${esc(label)}${
+      on ? `<span class="sorted" aria-hidden="true">${sort.desc ? '\u2193' : '\u2191'}</span>` : ''
+    }</a></th>`;
+  };
+
   // Every cell is a way into the same filter the breakdowns use. A value
   // on a row is interesting because of what else shares it, and reading
   // one off the table only to type it into a box is work the page can do.
@@ -419,8 +486,12 @@ export function arrivalsTable(rows, { href, showIp = false, wide = false }) {
     .join('');
 
   return `<div class="tablewrap"><table class="cards-sm"><thead><tr>
-    <th>When</th>${wide ? '<th>Link</th>' : ''}<th>Where</th><th>Network</th>
-    <th>Device</th><th>Came from</th><th>Served</th>${showIp ? '<th>Visitor</th>' : ''}
+    ${head('When', 'when')}${wide ? head('Link', 'link') : ''}${head('Where', 'country')}${head(
+      'Network',
+      'network'
+    )}${head('Device', 'device')}${head('Came from', 'referrer')}${head('Served', 'slot')}${
+      showIp ? head('Visitor', 'visitor') : ''
+    }
   </tr></thead><tbody>${body}</tbody></table></div>`;
 }
 

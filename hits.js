@@ -520,9 +520,12 @@ export const FACETS = [
     of: (r) => r.s || '', name: slotLabel },
   { key: 'edge', param: 'o', title: 'Edge location', blank: 'Unknown',
     of: (r) => r.o || '', name: (v) => v },
-  { key: 'visitor', param: 'i', title: 'Visitor', blank: 'Not recorded',
+  { key: 'visitor', param: 'i', title: 'Visitor', blank: 'Not recorded', sortAs: 'ip',
     of: (r) => r.i || '', name: (v) => v },
-];
+  // `not` is derived rather than written out sixteen times: one letter
+  // typed twice would silently give two facets the same exclusion
+  // parameter, and the screens would start leaving out the wrong rows.
+].map((f) => ({ ...f, not: 'x' + f.param }));
 
 export const FACET_BY_KEY = new Map(FACETS.map((f) => [f.key, f]));
 
@@ -622,6 +625,7 @@ export const BOT_MODES = ['all', 'none', 'only'];
  */
 export function parseFilter(params, { now: nowSec = Math.floor(Date.now() / 1000) } = {}) {
   const picks = {};
+  const bans = {};
   for (const facet of FACETS) {
     const raw = params
       .getAll(facet.param)
@@ -630,6 +634,16 @@ export function parseFilter(params, { now: nowSec = Math.floor(Date.now() / 1000
     // Duplicates are dropped so a link carrying a value twice does not read
     // differently from one carrying it once.
     if (raw.length) picks[facet.key] = [...new Set(raw)].slice(0, MAX_PICKS);
+
+    // The other half of the same question: not these. Several of them are
+    // all left out at once, which is the opposite of how several picks
+    // read, because "anything but these two" is the only thing it could
+    // sensibly mean.
+    const out = params
+      .getAll(facet.not)
+      .map((v) => String(v).slice(0, 120))
+      .filter((v) => v !== '');
+    if (out.length) bans[facet.key] = [...new Set(out)].slice(0, MAX_PICKS);
   }
   // One typed term, matched against everything the records hold about an
   // arrival - or, when it names a network, against the address alone.
@@ -656,6 +670,7 @@ export function parseFilter(params, { now: nowSec = Math.floor(Date.now() / 1000
 
   return {
     picks,
+    bans,
     q,
     // Both resolved once here, for the reason `since` is: matching a row
     // stays a comparison rather than a parse repeated for every row.
@@ -690,6 +705,7 @@ export function rangeDays(filter, { now: nowSec = Math.floor(Date.now() / 1000) 
 export function filtered(filter) {
   return (
     Object.keys(filter.picks).length > 0 ||
+    Object.keys(filter.bans).length > 0 ||
     !!filter.q ||
     filter.bots !== 'all' ||
     !!filter.since ||
@@ -807,17 +823,98 @@ export function matches(row, filter) {
   if (filter.until && !(row.t <= filter.until)) return false;
   for (const facet of FACETS) {
     const want = filter.picks[facet.key];
-    if (want === undefined) continue;
+    const not = filter.bans[facet.key];
+    if (want === undefined && not === undefined) continue;
     const have = facet.of(row) || '';
     // Several values of one facet are alternatives: any of them will do.
     // NONE stands for the value being absent, so it matches an empty one.
-    if (!want.some((v) => (v === NONE ? have === '' : have === v))) return false;
+    const is = (v) => (v === NONE ? have === '' : have === v);
+    if (want !== undefined && !want.some(is)) return false;
+    // Leaving a value out beats asking for it, so a screen carrying both
+    // shows nothing rather than quietly ignoring one of the two.
+    if (not !== undefined && not.some(is)) return false;
   }
   // Last, because it is the one test that reads the whole row rather than
   // one value of it.
   if (filter.net) return ipInNet(row.i, filter.net);
   if (filter.needle) return textOf(row).includes(filter.needle);
   return true;
+}
+
+/* ---------------------------------------------------------------- sorting */
+
+/**
+ * The column the arrivals table is ordered by, and which way round.
+ *
+ * Every column but the first is a facet, so the parameter names the facet
+ * rather than the column: `?sort=network` says what it sorts by in the URL
+ * as well as on the screen. `when` is not a facet - no breakdown of
+ * individual timestamps would tell anyone anything - so it is named here.
+ */
+export const DEFAULT_SORT = 'when';
+
+/**
+ * The way round a column reads when it is first asked for: time newest
+ * first, because that is what a log is for, and everything else A to Z.
+ */
+export function naturalDesc(key) {
+  return key === DEFAULT_SORT;
+}
+
+export function parseSort(params) {
+  const asked = String(params.get('sort') || '');
+  const key = asked === DEFAULT_SORT || FACET_BY_KEY.has(asked) ? asked : DEFAULT_SORT;
+  const ord = String(params.get('ord') || '');
+  return { key, desc: ord === 'desc' ? true : ord === 'asc' ? false : naturalDesc(key) };
+}
+
+/** Is this the order the screen has when nobody has asked for one? */
+export function defaultSort(sort) {
+  return sort.key === DEFAULT_SORT && sort.desc;
+}
+
+/**
+ * Addresses compared as addresses.
+ *
+ * Sorted as text, 198.51.100.9 lands after 198.51.100.20 and a visitor
+ * column sorted by address answers nothing. A pseudonym or a masked
+ * address is not a number at all, so those keep to themselves at the end
+ * rather than interleaving with the real ones.
+ */
+function compareIp(a, b) {
+  const x = ipToBits(a);
+  const y = ipToBits(b);
+  if (!x || !y) return !x && !y ? a.localeCompare(b) : x ? -1 : 1;
+  if (x.width !== y.width) return x.width - y.width;
+  return x.value < y.value ? -1 : x.value > y.value ? 1 : 0;
+}
+
+/**
+ * The rows in the order a column asks for, newest first within a tie.
+ *
+ * Sorting is done on what the reader sees rather than on what is stored,
+ * so a country column reads A to Z by name and not by two-letter code.
+ * The copy is deliberate: the caller's array is also the one the
+ * breakdowns were counted from.
+ */
+export function sortRows(rows, sort) {
+  const out = (rows || []).slice();
+  const dir = sort.desc ? -1 : 1;
+  const newest = (a, b) => (b.t || 0) - (a.t || 0);
+  if (sort.key === DEFAULT_SORT) {
+    out.sort((a, b) => dir * ((a.t || 0) - (b.t || 0)) || newest(a, b));
+    return out;
+  }
+  const f = FACET_BY_KEY.get(sort.key);
+  if (!f) return out;
+  const value = (r) => f.of(r) || '';
+  const shown = (r) => facetLabel(f, value(r)).toLowerCase();
+  const cmp =
+    f.sortAs === 'ip'
+      ? (a, b) => compareIp(value(a), value(b))
+      : (a, b) => shown(a).localeCompare(shown(b));
+  out.sort((a, b) => dir * cmp(a, b) || newest(a, b));
+  return out;
 }
 
 /* ------------------------------------------------------------ summarising */

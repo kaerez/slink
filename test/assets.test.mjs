@@ -85,6 +85,17 @@ ok('logo carries no script', !/<script|javascript:|onload=/i.test(LOGO_SVG));
      CSS.includes('.cards-sm td a{color:inherit'), 'every cell would be painted as a link');
   ok('and the box to type a search into has room to type in',
      CSS.includes('.filters .field.search{'));
+  ok('the way to leave a value out rides with its figure rather than in a column of its own',
+     CSS.includes('.barlist .bl-off{display:inline-block') &&
+       !/grid-template-columns:[^;}]*auto auto/.test(CSS),
+     'a fourth track costs every narrow panel its gap as well as its width');
+  ok('and the figures it sits beside line up with the ones above them',
+     /\.barlist \.bl-n\{[^}]*text-align:right/.test(CSS),
+     'a control after a ragged figure is a ragged control');
+  ok('a sortable heading still reads as a heading',
+     CSS.includes('.cards-sm th a{color:inherit'), 'the headings would be painted as links');
+  ok('and the column in force is marked',
+     CSS.includes('.cards-sm th[aria-sort] a{'));
 }
 
 const direct = serveAsset('/__slink/logo.svg');

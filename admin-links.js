@@ -44,7 +44,9 @@ import {
   listHits,
   matches,
   parseFilter,
+  parseSort,
   rangeDays,
+  sortRows,
   summarize,
   TABLE_ROWS,
   TABLE_SIZES,
@@ -2266,16 +2268,21 @@ async function statsSubject(ctx) {
  */
 async function statsRows(ctx, host, pathLc) {
   const policy = hitPolicy(ctx.cfg);
+  const sort = parseSort(ctx.url.searchParams);
   if (!policy.enabled) {
-    return { policy, filter: parseFilter(ctx.url.searchParams), all: [], rows: [], more: false };
+    return { policy, filter: parseFilter(ctx.url.searchParams), sort, all: [], rows: [], more: false };
   }
   const log = await listHits(ctx.cfg, host, pathLc);
   const filter = parseFilter(ctx.url.searchParams);
+  const kept = filtered(filter) ? log.rows.filter((r) => matches(r, filter)) : log.rows;
   return {
     policy,
     filter,
+    sort,
     all: log.rows,
-    rows: filtered(filter) ? log.rows.filter((r) => matches(r, filter)) : log.rows,
+    // Ordered here rather than in the page, so what is exported is in the
+    // order it was being looked at.
+    rows: sortRows(kept, sort),
     more: log.more,
   };
 }
@@ -2288,7 +2295,7 @@ async function statsPage(ctx) {
   const params = url.searchParams;
   const href = (changes) => statsHref(params, changes);
 
-  const { policy, filter, all, rows, more } = await statsRows(ctx, host, pathLc);
+  const { policy, filter, sort, all, rows, more } = await statsRows(ctx, host, pathLc);
   // One period control drives both halves of the screen: the counter chart
   // as far as a per-day counter can follow it, and the arrivals exactly.
   const days = rangeDays(filter);
@@ -2384,7 +2391,7 @@ ${facetCards(sum, { href, filter, showIp, ipMode: policy.ip, full })}
   <p class="hint">Newest first${
           page.pages > 1 ? `, ${page.from + 1} to ${page.to} of ${page.total}` : ''
         }. Times are UTC.${esc(addressNote(policy.ip))}</p>
-  ${arrivalsTable(page.slice, { href, showIp })}
+  ${arrivalsTable(page.slice, { href, sort, showIp })}
   ${tableActions({ href, shown: tableRows, page, csvHref: statsHref(params, {}, { csv: true }) })}
   <p class="note">The CSV holds every arrival this screen is showing, not just the rows in the table, and the same columns plus the ones there is no room for here.</p>
 </div>
