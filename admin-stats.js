@@ -45,6 +45,7 @@ import {
 import {
   addressNote,
   arrivalsTable,
+  expandedFacets,
   facetCards,
   filterChips,
   filterForm,
@@ -215,7 +216,7 @@ function hrefFor(params, changes = {}, { csv = false } = {}) {
  */
 function clearHref(params) {
   const keep = new URLSearchParams();
-  for (const name of ['scope', 'host', 'dir', 'win', 'from', 'to', 'rows']) {
+  for (const name of ['scope', 'host', 'dir', 'win', 'from', 'to', 'rows', 'all']) {
     // `host` can be answered several times over, so every answer is kept.
     for (const value of params.getAll(name)) {
       if (value) keep.append(name, value);
@@ -351,7 +352,8 @@ export async function statsOverview(ctx) {
   const counts = await clickTotals(cfg, links, { days });
 
   const narrowed = filtered(filter);
-  const sum = summarize(data.rows);
+  const full = expandedFacets(params);
+  const sum = summarize(data.rows, { full });
   const showIp = policy.ip !== 'none';
   const wantRows = Number.parseInt(params.get('rows'), 10);
   const tableRows = TABLE_SIZES.includes(wantRows) ? wantRows : TABLE_ROWS;
@@ -390,11 +392,7 @@ export async function statsOverview(ctx) {
   <h2>How often they are followed</h2>
   <p class="hint">${esc(counts.total)} or more in total across ${esc(links.length)} link${
     links.length === 1 ? '' : 's'
-  } — ${esc(scopeName)}${esc(onDomains)}. These are the counters, which every installation keeps
-  whether or not it records arrivals: two people clicking in the same second can overwrite one
-  another in them, so each figure is a floor rather than an exact count. They are kept a day at a
-  time, so a period shorter than a day shows that day's column; the arrivals below follow the
-  period exactly.${
+  } — ${esc(scopeName)}${esc(onDomains)}.${
     truncated
       ? ` More than ${esc(MAX_LINKS)} links match, so this covers the first ${esc(MAX_LINKS)}.`
       : ''
@@ -435,18 +433,14 @@ export async function statsOverview(ctx) {
       ? `The most recent ${WINDOW} arrivals on ${
           domainName || 'each domain'
         }; anything older is not read here.`
-      : `Every arrival still on record: ${data.all.length}, kept for ${policy.retentionDays} day${
-          policy.retentionDays === 1 ? '' : 's'
-        }.`
+      : ''
     : data.more || data.scanned > data.all.length
       ? `${data.all.length} arrival${data.all.length === 1 ? '' : 's'} on ${scopeName}, out of the ${
           data.scanned
         } most recent read${
           data.more ? ` (the window stops at ${WINDOW} per domain)` : ''
         }. An arrival older than that window is not counted here even though it is still on record; one link's own screen reads that link's whole history and will show it.`
-      : `Every arrival still on record for ${scopeName}: ${data.all.length}, kept for ${
-          policy.retentionDays
-        } day${policy.retentionDays === 1 ? '' : 's'}.`;
+      : '';
 
   const arrivals = !policy.enabled
     ? `<div class="card">
@@ -471,17 +465,13 @@ export async function statsOverview(ctx) {
 </div>`
       : `<div class="card">
   <h2>Narrow it down</h2>
-  <p class="hint">${esc(windowNote)}${
-          sum.bots
-            ? ` ${esc(sum.bots)} of the arrivals shown look like a crawler or a chat client
-            unfurling a link rather than a person.`
-            : ''
-        } Every bar below is a link: follow one to narrow by it, follow it again to widen back
-        out.</p>
+  ${windowNote ? `<p class="hint">${esc(windowNote)}</p>` : ''}
   ${filterChips(filter, href)}
   ${filterForm({
     action: '/admin/stats',
-    carry: tableRows === TABLE_ROWS ? '' : hidden('rows', String(tableRows)),
+    carry:
+      full.map((key) => hidden('all', key)).join('') +
+      (tableRows === TABLE_ROWS ? '' : hidden('rows', String(tableRows))),
     filter,
     extra: scopeControls(ctx, {
       scope,
@@ -508,7 +498,7 @@ export async function statsOverview(ctx) {
   ${timePanels(sum)}
 </div>
 
-${facetCards(sum, { href, filter, wide: true, showIp, ipMode: policy.ip })}
+${facetCards(sum, { href, filter, wide: true, showIp, ipMode: policy.ip, full })}
 
 <div class="card">
   <h2>Arrivals</h2>
@@ -529,7 +519,7 @@ back: open it from any bar below, or from the link itself.</p>
 ${leaderboard}
 ${arrivals}`;
 
-  return adminPage(ctx, { title: 'Statistics', nav: 'stats', body });
+  return adminPage(ctx, { title: 'Statistics', nav: 'stats', body, roomy: true });
 }
 
 /**

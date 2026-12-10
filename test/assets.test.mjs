@@ -63,6 +63,26 @@ ok('logo carries no script', !/<script|javascript:|onload=/i.test(LOGO_SVG));
      CSS.includes('input[type=datetime-local]'));
 }
 
+// A bar's track is flexible and the label's was capped in `em`. A grid
+// hands free space to a track with a definite maximum before a flexible
+// one gets any, so on a card of five breakdowns - panels about 270px wide
+// - the label took the lot and every bar was sized to nothing. It did
+// exactly that, and no string test caught it, so here is the string test.
+{
+  const bars = CSS.slice(CSS.indexOf('.barlist li{'), CSS.indexOf('.barlist .bl-bar{'));
+  ok('a bar keeps a width it cannot be squeezed below',
+     bars.includes('minmax(48px,1fr)'), bars);
+  ok('and the label beside it is never capped at a fixed measure',
+     !/grid-template-columns:minmax\(0,\d+em\)/.test(CSS),
+     'a label track with an em maximum can starve the bar');
+  ok('a screen of tables and breakdowns is given the room',
+     /\.wrap\.roomy\{max-width:\d/.test(CSS));
+  ok('a table full of links still reads as a table',
+     CSS.includes('.cards-sm td a{color:inherit'), 'every cell would be painted as a link');
+  ok('and the box to type a search into has room to type in',
+     CSS.includes('.filters .field.search{'));
+}
+
 const direct = serveAsset('/__slink/logo.svg');
 ok('logo route exists', !!direct && direct.status === 200);
 ok('logo served as svg', (direct.headers.get('Content-Type') || '').startsWith('image/svg+xml'));

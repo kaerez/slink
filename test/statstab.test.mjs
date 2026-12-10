@@ -178,8 +178,8 @@ section('the tab is there, and says what it can say');
   ok('it stands on its own', page.includes('<h1>Statistics</h1>'), 'no heading');
   ok('the counters are there before anything is recorded',
      page.includes('How often they are followed'));
-  ok('and it says what a counter is worth',
-     page.includes('floor rather than an exact count'));
+  ok('and a counter still reads as a floor rather than an exact figure',
+     page.includes('or more in total'));
   ok('arrival records are off, and it says so rather than showing nothing',
      page.includes('switched off'), 'no explanation');
   ok('so there is no table to read', !page.includes('<h2>Arrivals</h2>'));
@@ -512,6 +512,119 @@ section('a busy screen stays legible: every figure, every page, several answers'
   ok('a time reads left to right whatever the text around it does',
      page.includes('<td class="when">'), 'the time column has no direction of its own');
   ok('and so does an address', page.includes('<td class="addr">'));
+}
+
+section('every cell is a way in, every list has an end, and a word finds a row');
+{
+  // Its own store, and addresses kept in full, because this is the one
+  // section about reading an address back out of what was recorded.
+  const seen = new Harness();
+  await seen.signIn('root@pontera.com');
+  await setSettings(
+    { hitLogEnabled: '1', hitRetentionDays: '14', hitIp: 'full', hitReferrer: '1', hitClient: '1' },
+    seen
+  );
+  await mkLink(seen, { path: 'deploy', target: 'https://example.com/deploy' });
+
+  const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36';
+  const arrive = (extra = {}, headers = {}) =>
+    seen.req('https://ptra.cc/deploy', {
+      country: 'US',
+      cf: { continent: 'NA', city: 'Boston', asOrganization: 'Example Cable', colo: 'BOS', ...extra },
+      headers: { 'User-Agent': UA, 'Accept-Language': 'en-GB,en', ...headers },
+    });
+
+  await arrive({}, { Referer: 'https://www.linkedin.com/feed', 'CF-Connecting-IP': '203.0.113.7' });
+  await arrive({}, { Referer: 'https://news.example/story', 'CF-Connecting-IP': '198.51.100.9' });
+  // Enough different networks that the breakdown has to leave some out.
+  for (const name of ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'J', 'K', 'L']) {
+    await arrive({ asOrganization: 'Net ' + name }, { 'CF-Connecting-IP': '198.51.100.20' });
+  }
+
+  const body = (html) => html.slice(html.indexOf('<tbody>'), html.indexOf('</tbody>'));
+  const panelOf = (html, title) => {
+    const start = html.indexOf('<h3>' + title + '</h3>');
+    if (start < 0) return '';
+    const list = html.indexOf('</ul>', start);
+    return list < 0 ? '' : html.slice(start, html.indexOf('</div>', list));
+  };
+
+  const page = await tabAt(seen);
+
+  // (a) Reading a value off a row and typing it into a box above is work
+  //     the page can do, so every cell that names something is a link.
+  const row = page.slice(page.indexOf('<tbody>'), page.indexOf('</tr>', page.indexOf('<tbody>')));
+  const unlinked = row
+    .split('<td')
+    .slice(1)
+    .filter((td) => !td.startsWith(' class="when"') && !td.includes('<a href='));
+  ok('every cell but the time is a way into the filter', unlinked.length === 0,
+     unlinked.join(' | ') || 'none');
+  for (const [what, bit] of [
+    ['the network', 'n=Example+Cable'],
+    ['the edge it came through', 'o=BOS'],
+    ['the city', 'y=Boston'],
+    ['the device', 'd=desktop'],
+    ['the operating system', 'p=Windows'],
+    ['the browser', 'b=Chrome'],
+    ['the language', 'l=en'],
+    ['how they arrived', 'h=social'],
+  ]) {
+    ok('and it narrows by ' + what, page.includes(bit), bit);
+  }
+  ok('the destination served is one too, named rather than dashed out',
+     page.includes('s=default') && row.includes('Main destination'),
+     'the served cell lost its name');
+  ok('following a cell starts again at the first page',
+     !page.includes('n=Example+Cable&amp;page='), 'a drill-down kept the page number');
+
+  // (b) A value outside the biggest few is still reachable.
+  const networks = panelOf(page, 'Network');
+  ok('a breakdown keeps to its biggest few', networks.includes('Everything else'),
+     'nothing was left out of a breakdown of twelve');
+  ok('and the rest are one link away', networks.includes('>List every value</a>'),
+     'the rest of the list had no way in');
+  ok('which is how the screen is looked at, not what it holds',
+     networks.includes('all=network'), 'the link did not name the breakdown');
+
+  const opened = await tabAt(seen, '?all=network');
+  const openedNetworks = panelOf(opened, 'Network');
+  ok('asking for it in full lists the value that was left out',
+     openedNetworks.includes('Net L'), 'a value outside the biggest few stayed out of reach');
+  ok('and offers the way back', openedNetworks.includes('>Show the biggest few again</a>'));
+  ok('the breakdowns nobody asked about keep to their few',
+     panelOf(opened, 'Browser').includes('>List every value</a>') === false,
+     'opening one breakdown opened another');
+  ok('and it survives narrowing the screen from the form',
+     opened.includes('name="all" value="network"'), 'a submission would fold it back up');
+
+  // (c) A word, or a network.
+  ok('there is a box to type in', page.includes('name="q"') && page.includes('class="field search"'));
+  const word = await tabAt(seen, '?q=linkedin');
+  ok('a word finds the row that holds it', body(word).includes('linkedin'), 'the word found nothing');
+  ok('and leaves out the rows that do not',
+     !body(word).includes('news.example'), 'the word matched a row without it');
+  ok('the screen says what it was narrowed to', word.includes('Search'), 'no chip for the term');
+
+  const net = await tabAt(seen, '?q=203.0.113.0%2F24');
+  ok('a network finds the address inside it', body(net).includes('203.0.113.7'));
+  ok('and leaves out the one outside it', !body(net).includes('198.51.100.9'));
+  ok('and says it was read as a network rather than as a word',
+     net.includes('Network</span>') || net.includes('>Network<'), 'no chip naming the network');
+
+  const widened = await tabAt(seen, '?q=chrome');
+  ok('a word matching every row narrows to none of them',
+     body(widened).includes('203.0.113.7') && body(widened).includes('198.51.100.9'),
+     'a term every row holds dropped rows');
+
+  // Clearing is about what the screen holds, not how it is being read.
+  const both = await tabAt(seen, '?q=linkedin&all=network');
+  const clearHref = (both.match(/href="([^"]*)"[^>]*>Clear</) || [])[1] || '';
+  ok('the way out of a filter keeps the breakdown open',
+     clearHref.includes('all=network'), clearHref || 'no clear link');
+  ok('and drops the typed term', !clearHref.includes('q='), clearHref);
+  ok('a wide screen is used rather than left empty beside the table',
+     page.includes('class="wrap roomy"'), 'the statistics screen kept the narrow measure');
 }
 
 console.log('\nstatistics tab: ' + passed + ' passed, ' + failed + ' failed');

@@ -12,6 +12,7 @@
 import { Harness } from './harness.js';
 import {
   DEFAULT_RANGE,
+  FULL_TOP,
   MAX_PICKS,
   browserClass,
   channelOf,
@@ -19,6 +20,7 @@ import {
   csvCell,
   csvOf,
   dirOf,
+  filtered,
   languageOf,
   maskIp,
   matches,
@@ -179,6 +181,53 @@ section('a filter can name several of a thing, and a stretch of time');
   ok('one of several may be the absent value',
      matches(at(NOW, { f: '' }), q('f=-&f=news.example')) &&
        matches(at(NOW, { f: 'news.example' }), q('f=-&f=news.example')));
+
+  ok('a typed word is a filter too',
+     q('q=linkedin').q === 'linkedin' && q('q=linkedin').needle === 'linkedin' &&
+       q('q=linkedin').net === null,
+     JSON.stringify(q('q=linkedin').q));
+  ok('and the screen counts as narrowed by it', filtered(q('q=linkedin')));
+  ok('it matches what the records keep',
+     matches(at(NOW, { f: 'www.linkedin.com' }), q('q=linkedin')) &&
+       !matches(at(NOW, { f: 'news.example' }), q('q=linkedin')));
+  ok('whatever case it was typed in',
+     matches(at(NOW, { f: 'www.LinkedIn.com' }), q('q=LINKEDIN')));
+  ok('it matches the way a value reads as well as the way it is stored',
+     matches(at(NOW, { c: 'IL' }), q('q=israel')) && matches(at(NOW, { c: 'IL' }), q('q=il')),
+     'a country was findable by only one of its two names');
+  ok('a value that is absent contributes no words of its own',
+     !matches(at(NOW, { n: '' }), q('q=not+recorded')),
+     'the words standing in for an empty value were searchable');
+  ok('and a term nothing holds narrows to nothing',
+     !matches(at(NOW), q('q=nothing-here-at-all')));
+  ok('a term is bounded rather than taken at its word',
+     q('q=' + 'x'.repeat(400)).q.length === 120, String(q('q=' + 'x'.repeat(400)).q.length));
+  ok('and trimmed, so a stray space is not a different question',
+     q('q=%20%20chrome%20%20').q === 'chrome');
+
+  // A network is a question about addresses, and only about addresses.
+  const net24 = q('q=203.0.113.0/24');
+  ok('a term that names a network is read as one', !!net24.net && net24.needle === '');
+  ok('an address inside it belongs', matches(at(NOW, { i: '203.0.113.5' }), net24));
+  ok('one outside it does not', !matches(at(NOW, { i: '203.0.114.5' }), net24));
+  ok('a masked address is still inside its own network',
+     matches(at(NOW, { i: '203.0.113.0' }), net24),
+     'masking an address put it outside the network it came from');
+  ok('a pseudonym is not an address, so it answers no question about networks',
+     !matches(at(NOW, { i: 'a3f91c02b7d4e8c1' }), net24),
+     'a hashed address matched a network');
+  ok('the newer kind of address works the same way',
+     matches(at(NOW, { i: '2001:db8:1:2::1' }), q('q=2001:db8::/32')) &&
+       !matches(at(NOW, { i: '2001:db9::1' }), q('q=2001:db8::/32')));
+  ok('and the two kinds never match each other',
+     !matches(at(NOW, { i: '2001:db8::1' }), net24));
+  ok('a bare address is a word, not a network',
+     q('q=203.0.113.5').net === null && matches(at(NOW, { i: '203.0.113.50' }), q('q=203.0.113.5')),
+     'an address on its own was widened into a network');
+  for (const bad of ['203.0.113.0/33', '203.0.113.0/-1', '999.0.0.0/8', '2001:db8::/129']) {
+    ok('a network that cannot be read is left as a word: ' + bad,
+       parseFilter(new URLSearchParams({ q: bad }), { now: NOW }).net === null, bad);
+  }
 
   ok('a directory is read off the path rather than stored',
      dirOf('sales/emea/deck') === 'sales/emea' && dirOf('deploy') === '',
@@ -414,7 +463,7 @@ section('an unfurl is an arrival but not a person');
   ok('it is recorded', !!r);
   ok('and marked as a crawler', r && r.x === 1, JSON.stringify(r && r.x));
   ok('the screen counts those separately',
-     (await statsOf('shared')).includes('look like a crawler'));
+     (await statsOf('shared')).includes('crawler or unfurl'));
 
   // Continuing past a countdown comes back through us; that is one arrival.
   const before = rowsOf('shared').length;
@@ -577,6 +626,32 @@ section('the records go away');
     form: { _csrf: Harness.csrfFor(edit, '/admin/links/delete'), host: 'ptra.cc', path: 'quiet' },
   });
   ok('deleting the link deletes them too', rowsOf('quiet').length === 0, keys('quiet').join(','));
+}
+
+section('a breakdown can be asked for in full');
+{
+  const many = [];
+  for (let i = 0; i < 300; i++) {
+    many.push({
+      t: 1764547200, c: 'IL', e: 'AS', y: '', g: '', n: 'Net ' + i, d: 'desktop',
+      p: 'macOS', b: 'Safari', l: 'en', f: '', s: '', o: '', i: '', x: 0,
+      h: 'ptra.cc', w: 'eng/deploy',
+    });
+  }
+  const few = summarize(many);
+  const whole = summarize(many, { full: ['network'] });
+  ok('a glance keeps to the biggest few, and says how many it left out',
+     few.facets.network.length === 9 && few.facets.network[8].rest === true,
+     String(few.facets.network.length));
+  ok('asking for one in full lists far more of it',
+     whole.facets.network.length > few.facets.network.length, String(whole.facets.network.length));
+  ok('but still ends somewhere rather than printing one row per value',
+     whole.facets.network.filter((e) => !e.rest).length === FULL_TOP,
+     String(whole.facets.network.filter((e) => !e.rest).length));
+  ok('and says so, because there is more past the end of it',
+     whole.facets.network[whole.facets.network.length - 1].rest === true);
+  ok('the breakdowns nobody asked about are untouched',
+     whole.facets.browser.length === few.facets.browser.length);
 }
 
 console.log(`\nhits: ${passed} passed, ${failed} failed`);
