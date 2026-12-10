@@ -38,6 +38,31 @@ ok('logo carries no script', !/<script|javascript:|onload=/i.test(LOGO_SVG));
   ok('and it is no longer the literal that never moved', ASSET_VERSION !== '11');
 }
 
+// A chart column is a one-unit-wide SVG stretched to the column's height.
+// A percentage height there is measured against a row track that is sized
+// by its own contents, which is circular: the browser gives up, falls back
+// to the bar's own proportions, and draws a column a hundred times its own
+// width straight through the bottom of the card. It did exactly that.
+{
+  const plot = CSS.slice(CSS.indexOf('.cols-plot{'), CSS.indexOf('.cols-axis{margin'));
+  ok('a chart column states its height outright',
+     plot.includes('height:var(--plot-h)') && !plot.includes('height:100%'), plot);
+  ok('and so does the row it sits in', plot.includes('grid-auto-rows:var(--plot-h)'));
+  ok('the height it reads is defined on the chart', /\.chart\{--plot-h:\d/.test(CSS));
+  // Thinned from the end, because the newest column is the one a reader
+  // came for and half of all counts would otherwise drop it.
+  ok('a thinned row of figures keeps its last column',
+     !/cols-vals\.dense span:nth-child/.test(CSS) &&
+       /cols-vals\.dense span:nth-last-child\(2n\)/.test(CSS));
+  ok('and so does the axis under it',
+     !/cols-axis\.dense span:nth-child/.test(CSS) &&
+       /cols-axis\.dense span:nth-last-child\(2n\)/.test(CSS));
+  ok('the thinning answers to the chart rather than to the window',
+     CSS.includes('container-type:inline-size') && CSS.includes('@container'));
+  ok('a date box is styled like every other control',
+     CSS.includes('input[type=datetime-local]'));
+}
+
 const direct = serveAsset('/__slink/logo.svg');
 ok('logo route exists', !!direct && direct.status === 200);
 ok('logo served as svg', (direct.headers.get('Content-Type') || '').startsWith('image/svg+xml'));

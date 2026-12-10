@@ -44,6 +44,7 @@ import {
   listHits,
   matches,
   parseFilter,
+  rangeDays,
   summarize,
   TABLE_ROWS,
   TABLE_SIZES,
@@ -56,6 +57,9 @@ import {
   filterChips,
   filterForm,
   glance,
+  pageOf,
+  queryWith,
+  rangeButtons,
   tableActions,
   timePanels,
 } from './statsview.js';
@@ -2219,9 +2223,6 @@ async function duplicateSubmit(ctx) {
 
 /* ----------------------------------------------------------- statistics */
 
-/** The spans of history the counter chart offers. */
-const STAT_DAYS = [7, 30, 90];
-
 /**
  * A link to this screen with some of the query changed.
  *
@@ -2229,29 +2230,14 @@ const STAT_DAYS = [7, 30, 90];
  * not quietly drop the date range, the table size or the span of the chart
  * above it. A value of null removes that name instead.
  */
-function statsQuery(from, changes = {}) {
-  const out = new URLSearchParams();
-  for (const [name, value] of from.entries()) {
-    if (value !== '') out.set(name, value);
-  }
-  for (const [name, value] of Object.entries(changes)) {
-    if (value === null || value === undefined || value === '') out.delete(name);
-    else out.set(name, String(value));
-  }
-  return out;
-}
-
 function statsHref(params, changes = {}, { csv = false } = {}) {
-  const q = statsQuery(params, changes).toString();
+  const q = queryWith(params, changes).toString();
   return '/admin/links/stats' + (csv ? '.csv' : '') + (q ? '?' + q : '');
 }
 
 /** The plain link to one link's statistics, for screens that have no query. */
-function statsLink(host, pathLc, days) {
-  return statsHref(
-    new URLSearchParams({ host, path: pathLc }),
-    days ? { days } : {}
-  );
+function statsLink(host, pathLc, win) {
+  return statsHref(new URLSearchParams({ host, path: pathLc }), win ? { win } : {});
 }
 
 /** The link a statistics request names, with the permission already settled. */
@@ -2301,11 +2287,12 @@ async function statsPage(ctx) {
   const params = url.searchParams;
   const href = (changes) => statsHref(params, changes);
 
-  const asked = Number.parseInt(params.get('days'), 10);
-  const days = STAT_DAYS.includes(asked) ? asked : 30;
+  const { policy, filter, all, rows, more } = await statsRows(ctx, host, pathLc);
+  // One period control drives both halves of the screen: the counter chart
+  // as far as a per-day counter can follow it, and the arrivals exactly.
+  const days = rangeDays(filter);
   const history = await readClickHistory(cfg, host, pathLc, { days });
 
-  const { policy, filter, all, rows, more } = await statsRows(ctx, host, pathLc);
   const narrowed = filtered(filter);
   const sum = summarize(rows);
   const clearToken = await formToken(ctx, 'link.hits.clear');
@@ -2313,6 +2300,10 @@ async function statsPage(ctx) {
   const showIp = policy.ip !== 'none';
   const wantRows = Number.parseInt(params.get('rows'), 10);
   const tableRows = TABLE_SIZES.includes(wantRows) ? wantRows : TABLE_ROWS;
+  const page = pageOf(rows, {
+    limit: tableRows,
+    page: (Number.parseInt(params.get('page'), 10) || 1) - 1,
+  });
 
   // What the screen is actually describing, said once rather than implied.
   const windowNote = more
@@ -2334,13 +2325,9 @@ ${flashFrom(url)}
   <h2>How often it is followed</h2>
   <p class="hint">${esc(history.total)} or more in total${
     history.lastAt ? ', last one ' + esc(fmtTime(history.lastAt)) : ''
-  }. This is the counter, which every installation keeps: arrivals at the same moment can overwrite one another in it, so the total is a floor rather than an exact figure.</p>
+  }. This is the counter, which every installation keeps: arrivals at the same moment can overwrite one another in it, so the total is a floor rather than an exact figure. It is kept a day at a time, so a window shorter than a day shows that day's column; the arrivals below follow the period exactly.</p>
   ${clickChart(history.series)}
-  <div class="actions tight">${STAT_DAYS.map((n) =>
-    n === days
-      ? `<span class="btn secondary small current" aria-current="page">${esc(n)} days</span>`
-      : `<a class="btn secondary small" href="${esc(href({ days: n }))}">${esc(n)} days</a>`
-  ).join('')}</div>
+  ${rangeButtons(href, filter.win)}
 </div>
 
 ${
@@ -2376,10 +2363,9 @@ ${
     carry:
       hidden('host', host) +
       hidden('path', pathLc) +
-      (days === 30 ? '' : hidden('days', String(days))) +
       (tableRows === TABLE_ROWS ? '' : hidden('rows', String(tableRows))),
     filter,
-    clearHref: narrowed ? statsLink(host, pathLc, days === 30 ? 0 : days) : '',
+    clearHref: narrowed ? statsLink(host, pathLc, '') : '',
   })}
 </div>
 
@@ -2390,15 +2376,15 @@ ${
   ${timePanels(sum)}
 </div>
 
-${facetCards(sum, { href, filter, showIp })}
+${facetCards(sum, { href, filter, showIp, ipMode: policy.ip })}
 
 <div class="card">
   <h2>Arrivals</h2>
   <p class="hint">Newest first${
-          rows.length > tableRows ? `, the latest ${tableRows} of ${rows.length}` : ''
+          page.pages > 1 ? `, ${page.from + 1} to ${page.to} of ${page.total}` : ''
         }. Times are UTC.${esc(addressNote(policy.ip))}</p>
-  ${arrivalsTable(rows, { href, showIp, limit: tableRows })}
-  ${tableActions({ href, shown: tableRows, csvHref: statsHref(params, {}, { csv: true }) })}
+  ${arrivalsTable(page.slice, { href, showIp })}
+  ${tableActions({ href, shown: tableRows, page, csvHref: statsHref(params, {}, { csv: true }) })}
   <p class="note">The CSV holds every arrival this screen is showing, not just the rows in the table, and the same columns plus the ones there is no room for here.</p>
 </div>
 

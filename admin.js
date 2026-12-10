@@ -54,6 +54,22 @@ export function hostsFor(ctx, selected) {
 }
 
 /**
+ * The domains a screen was asked for, as a list.
+ *
+ * `host` may be repeated, which is what lets one screen cover several
+ * domains at once rather than one or all of them. A name that is not a
+ * domain this installation serves is not a filter, and an empty list means
+ * every domain - the same thing the single-valued filter means by ''.
+ */
+export function hostsFilter(ctx, url) {
+  const picked = url.searchParams
+    .getAll('host')
+    .map((v) => String(v).trim().toLowerCase())
+    .filter((v) => v && v !== ALL_HOSTS && ctx.cfg.knownHosts.includes(v));
+  return [...new Set(picked)];
+}
+
+/**
  * The countdown policy editor, shared by the domain and directory screens.
  * `prefix` namespaces the field names so a page can carry more than one.
  * `inherited` is the policy from the level above, used to say what a blank

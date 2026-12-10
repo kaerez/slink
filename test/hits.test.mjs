@@ -11,17 +11,23 @@
  */
 import { Harness } from './harness.js';
 import {
+  DEFAULT_RANGE,
+  MAX_PICKS,
   browserClass,
   channelOf,
   countryName,
   csvCell,
   csvOf,
+  dirOf,
   languageOf,
   maskIp,
   matches,
+  momentEnd,
+  momentStart,
   parseFilter,
   platformClass,
   pseudonym,
+  rangeDays,
   referrerHost,
   summarize,
   whereFrom,
@@ -143,6 +149,78 @@ section('a filter reads a query string and nothing else');
      matches(row, q('from=2025-12-05&to=2025-11-28')));
   ok('nonsense dates are not a filter', matches(row, q('from=yesterday&to=')));
   ok('an unknown name is not a filter either', matches(row, q('zzz=1')));
+}
+
+/* ------------------------------------------- several answers, and a window */
+section('a filter can name several of a thing, and a stretch of time');
+{
+  // Midnight on the first of December, so every figure below is one that
+  // can be checked by hand rather than one taken from the clock.
+  const NOW = 1764547200;
+  const q = (s) => parseFilter(new URLSearchParams(s), { now: NOW });
+  const at = (t, extra = {}) => ({
+    t, c: 'IL', e: 'AS', y: '', g: '', n: '', d: 'desktop', p: 'macOS', b: 'Safari',
+    l: 'en', f: '', s: 'default', o: '', i: 'a', x: 0, h: 'ptra.cc', w: 'eng/deploy',
+    ...extra,
+  });
+
+  ok('a name repeated asks for either of them',
+     matches(at(NOW, { c: 'IL' }), q('c=IL&c=US')) &&
+       matches(at(NOW, { c: 'US' }), q('c=IL&c=US')),
+     JSON.stringify(q('c=IL&c=US').picks));
+  ok('and still excludes the rest', !matches(at(NOW, { c: 'FR' }), q('c=IL&c=US')));
+  ok('the same value twice reads as once',
+     q('c=IL&c=IL').picks.country.length === 1, JSON.stringify(q('c=IL&c=IL').picks));
+  const many = new URLSearchParams();
+  for (let i = 0; i < MAX_PICKS + 9; i++) many.append('c', 'C' + i);
+  ok('a list is bounded rather than taken at its word',
+     parseFilter(many, { now: NOW }).picks.country.length === MAX_PICKS,
+     String(parseFilter(many, { now: NOW }).picks.country.length));
+  ok('one of several may be the absent value',
+     matches(at(NOW, { f: '' }), q('f=-&f=news.example')) &&
+       matches(at(NOW, { f: 'news.example' }), q('f=-&f=news.example')));
+
+  ok('a directory is read off the path rather than stored',
+     dirOf('sales/emea/deck') === 'sales/emea' && dirOf('deploy') === '',
+     dirOf('sales/emea/deck'));
+  ok('and is a filter of its own',
+     matches(at(NOW, { w: 'eng/deploy' }), q('r=eng')) &&
+       !matches(at(NOW, { w: 'sales/deck' }), q('r=eng')));
+  ok('with the top level as its own answer',
+     matches(at(NOW, { w: 'loose' }), q('r=-')) &&
+       !matches(at(NOW, { w: 'eng/deploy' }), q('r=-')));
+  ok('two directories at once', matches(at(NOW, { w: 'sales/deck' }), q('r=eng&r=sales')));
+
+  ok('no window named is everything there is',
+     q('').win === DEFAULT_RANGE && q('').since === 0 && q('').until === 0);
+  ok('an hour is an hour, not a day', q('win=1h').since === NOW - 3600, String(q('win=1h').since));
+  ok('a row inside it is kept and one outside it is not',
+     matches(at(NOW - 60), q('win=1h')) && !matches(at(NOW - 3700), q('win=1h')));
+  ok('a day is a day', q('win=24h').since === NOW - 86400);
+  ok('a window nobody offers is not a window', q('win=fortnight').win === DEFAULT_RANGE);
+  ok('the buttons that used to write days still mean what they said',
+     q('days=7').win === '7d' && q('days=90').win === '90d', q('days=7').win);
+
+  ok('a range on its own is a custom window', q('from=2025-12-01').win === 'custom');
+  ok('a custom window can be set to the minute',
+     q('from=2025-12-01T09:30').since === 1764581400, String(q('from=2025-12-01T09:30').since));
+  ok('and its end covers that whole minute',
+     q('to=2025-12-01T09:30').until === 1764581459, String(q('to=2025-12-01T09:30').until));
+  ok('a bare date still means the whole of it',
+     momentStart('2025-12-01') === NOW && momentEnd('2025-12-01') === NOW + 86399);
+  ok('a range typed backwards is still the range',
+     q('from=2025-12-02&to=2025-12-01').from === '2025-12-01');
+  ok('a moment that is not one is not a filter', q('from=lunchtime').win === DEFAULT_RANGE);
+
+  ok('a window shorter than a day still draws the one counter column',
+     rangeDays(q('win=1h')) === 1 && rangeDays(q('win=24h')) === 1);
+  ok('and a named one draws its own length',
+     rangeDays(q('win=7d')) === 7 && rangeDays(q('win=90d')) === 90);
+  ok('a custom range draws the days it covers',
+     rangeDays(q('from=2025-12-01&to=2025-12-10')) === 10,
+     String(rangeDays(q('from=2025-12-01&to=2025-12-10'))));
+  ok('however long it is asked for',
+     rangeDays(q('from=2024-01-01&to=2025-12-10')) === 90);
 }
 
 /* --------------------------------------------------------------- the CSV */

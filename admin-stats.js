@@ -27,20 +27,16 @@
  * total", and a reader who is not told cannot tell them apart.
  */
 
-import {
-  ALL_HOSTS,
-  adminPage,
-  flashFrom,
-  hostFilter,
-  hostsFor,
-} from './admin.js';
+import { adminPage, flashFrom, hostsFilter } from './admin.js';
 import {
   csvOf,
+  dirOf,
   filtered,
   hitPolicy,
   listArrivals,
   matches,
   parseFilter,
+  rangeDays,
   summarize,
   TABLE_ROWS,
   TABLE_SIZES,
@@ -53,6 +49,9 @@ import {
   filterChips,
   filterForm,
   glance,
+  pageOf,
+  queryWith,
+  rangeButtons,
   tableActions,
   timePanels,
 } from './statsview.js';
@@ -61,10 +60,7 @@ import { directoryAuthority } from './permissions.js';
 import { K } from './kv.js';
 import { harden } from './security.js';
 import { esc, fmtTime, now } from './util.js';
-import { barList, clickChart, hidden, select, statRow } from './views.js';
-
-/** The windows the daily chart offers, bounded by what the counters keep. */
-export const STAT_DAYS = [7, 30, 90];
+import { barList, clickChart, hidden, multiSelect, select, statRow } from './views.js';
 
 /** How many links one pass of the leaderboard will read counters for. */
 export const MAX_LINKS = 400;
@@ -95,12 +91,14 @@ export function scopeOf(ctx, authority) {
  * to print a list of paths would be a read per row for information already
  * in the key.
  */
-export async function linksInScope(ctx, { scope, authority, selected, dir }) {
+export async function linksInScope(ctx, { scope, authority, hosts = [], dir }) {
   const { cfg } = ctx;
+  // An empty set is every domain, which is what an unanswered filter means.
+  const only = new Set(hosts);
   const seen = new Map();
   const add = (host, pathLc) => {
     if (!pathLc) return;
-    if (selected && host !== selected) return;
+    if (only.size && !only.has(host)) return;
     if (dir && !pathLc.startsWith(dir + '/')) return;
     seen.set(host + ':' + pathLc, { host, pathLc });
   };
@@ -108,7 +106,7 @@ export async function linksInScope(ctx, { scope, authority, selected, dir }) {
 
   if (scope === 'managed') {
     for (const place of authority.places) {
-      if (selected && place.host !== selected) continue;
+      if (only.size && !only.has(place.host)) continue;
       const page = await listLinks(cfg, place.host, {
         dirPathLc: place.dirPathLc,
         limit: 200,
@@ -122,7 +120,7 @@ export async function linksInScope(ctx, { scope, authority, selected, dir }) {
       if (seen.size >= MAX_LINKS) break;
     }
   } else if (scope === 'all') {
-    for (const host of hostsFor(ctx, selected)) {
+    for (const host of only.size ? [...only] : ctx.cfg.knownHosts) {
       const page = await listLinks(cfg, host, { dirPathLc: dir, limit: 200 });
       for (const row of page.items) add(host, row.pathLc);
       if (page.cursor) truncated = true;
@@ -202,20 +200,8 @@ export function byDirectory(top) {
 
 /* --------------------------------------------------------------- the page */
 
-function statsQuery(from, changes = {}) {
-  const out = new URLSearchParams();
-  for (const [name, value] of from.entries()) {
-    if (value !== '') out.set(name, value);
-  }
-  for (const [name, value] of Object.entries(changes)) {
-    if (value === null || value === undefined || value === '') out.delete(name);
-    else out.set(name, String(value));
-  }
-  return out;
-}
-
 function hrefFor(params, changes = {}, { csv = false } = {}) {
-  const q = statsQuery(params, changes).toString();
+  const q = queryWith(params, changes).toString();
   return '/admin/stats' + (csv ? '.csv' : '') + (q ? '?' + q : '');
 }
 
@@ -229,9 +215,11 @@ function hrefFor(params, changes = {}, { csv = false } = {}) {
  */
 function clearHref(params) {
   const keep = new URLSearchParams();
-  for (const name of ['scope', 'host', 'dir', 'days', 'rows']) {
-    const value = params.get(name);
-    if (value) keep.set(name, value);
+  for (const name of ['scope', 'host', 'dir', 'win', 'from', 'to', 'rows']) {
+    // `host` can be answered several times over, so every answer is kept.
+    for (const value of params.getAll(name)) {
+      if (value) keep.append(name, value);
+    }
   }
   const q = keep.toString();
   return '/admin/stats' + (q ? '?' + q : '');
@@ -252,18 +240,20 @@ function linkStatsHref(host, pathLc) {
  */
 async function gather(ctx) {
   const { cfg, url } = ctx;
-  const selected = hostFilter(ctx, url);
+  const chosen = hostsFilter(ctx, url);
+  // What to read, which is every domain when the filter names none.
+  const hosts = chosen.length ? chosen : cfg.knownHosts;
   const dir = String(url.searchParams.get('dir') || '').trim().toLowerCase();
 
-  const authority = await directoryAuthority(cfg, ctx.session.user, hostsFor(ctx, selected));
+  const authority = await directoryAuthority(cfg, ctx.session.user, hosts);
   const scope = scopeOf(ctx, authority);
-  const { links, truncated } = await linksInScope(ctx, { scope, authority, selected, dir });
+  const { links, truncated } = await linksInScope(ctx, { scope, authority, hosts: chosen, dir });
 
   const policy = hitPolicy(cfg);
   const filter = parseFilter(url.searchParams);
 
   if (!policy.enabled) {
-    return { selected, dir, authority, scope, links, truncated, policy, filter,
+    return { chosen, hosts, dir, authority, scope, links, truncated, policy, filter,
       all: [], rows: [], scanned: 0, more: false };
   }
 
@@ -274,12 +264,13 @@ async function gather(ctx) {
   // figures can describe the whole installation.
   const reach = new Set(links.map((l) => l.host + ':' + l.pathLc));
   const everything = scope === 'all' && !dir;
-  const log = await listArrivals(cfg, hostsFor(ctx, selected), {
+  const log = await listArrivals(cfg, hosts, {
     keep: everything ? null : (row) => reach.has(row.h + ':' + row.w),
   });
 
   return {
-    selected,
+    chosen,
+    hosts,
     dir,
     authority,
     scope,
@@ -294,21 +285,54 @@ async function gather(ctx) {
   };
 }
 
-/** The scope and domain controls, which sit with the other filters. */
-function scopeControls(ctx, { scope, authority, selected, dir }) {
+/**
+ * The scope, domain, directory and link controls, which sit with the other
+ * filters.
+ *
+ * Each of the three takes several answers at once, and choosing nothing in
+ * one means every value of it rather than none - a filter nobody answered
+ * should not empty the screen. The directories and links offered are the
+ * ones already in scope, so a control can never ask for something this
+ * screen would refuse to show anyway.
+ */
+function scopeControls(ctx, { scope, authority, chosen, dir, links, filter }) {
   const options = [{ value: 'mine', label: 'Links I own' }];
   if (authority.any) options.push({ value: 'managed', label: 'Directories I administer' });
   if (ctx.isAdmin) options.push({ value: 'all', label: 'Every link' });
 
-  const domains = [{ value: ALL_HOSTS, label: 'All domains' }].concat(
-    ctx.cfg.knownHosts.map((h) => ({ value: h, label: h }))
-  );
+  const dirs = [...new Set(links.map((l) => dirOf(l.pathLc)).filter(Boolean))].sort();
+  const paths = [...new Set(links.map((l) => l.host + '/' + l.pathLc))].sort();
+  const anyOf = 'Choose none for all of them.';
 
   return (
     (options.length > 1
       ? select({ name: 'scope', label: 'Which links', value: scope, options })
       : hidden('scope', scope)) +
-    select({ name: 'host', label: 'Domain', value: selected || ALL_HOSTS, options: domains }) +
+    multiSelect({
+      name: 'host',
+      label: 'Domains',
+      values: chosen,
+      options: ctx.cfg.knownHosts.map((h) => ({ value: h, label: h })),
+      note: anyOf,
+    }) +
+    (dirs.length
+      ? multiSelect({
+          name: 'r',
+          label: 'Directories',
+          values: filter.picks.directory || [],
+          options: dirs.map((d) => ({ value: d, label: d })),
+          note: anyOf,
+        })
+      : '') +
+    (paths.length
+      ? multiSelect({
+          name: 'k',
+          label: 'Links',
+          values: filter.picks.link || [],
+          options: paths.map((one) => ({ value: one, label: one })),
+          note: anyOf,
+        })
+      : '') +
     (dir ? hidden('dir', dir) : '')
   );
 }
@@ -319,10 +343,11 @@ export async function statsOverview(ctx) {
   const href = (changes) => hrefFor(params, changes);
 
   const data = await gather(ctx);
-  const { policy, filter, links, truncated, scope, selected, dir } = data;
+  const { policy, filter, links, truncated, scope, chosen, dir } = data;
 
-  const asked = Number.parseInt(params.get('days'), 10);
-  const days = STAT_DAYS.includes(asked) ? asked : 30;
+  // One period control drives both halves: the counter chart as far as a
+  // per-day counter can follow it, and the arrivals exactly.
+  const days = rangeDays(filter);
   const counts = await clickTotals(cfg, links, { days });
 
   const narrowed = filtered(filter);
@@ -330,7 +355,18 @@ export async function statsOverview(ctx) {
   const showIp = policy.ip !== 'none';
   const wantRows = Number.parseInt(params.get('rows'), 10);
   const tableRows = TABLE_SIZES.includes(wantRows) ? wantRows : TABLE_ROWS;
+  const page = pageOf(data.rows, {
+    limit: tableRows,
+    page: (Number.parseInt(params.get('page'), 10) || 1) - 1,
+  });
   const everything = scope === 'all' && !dir;
+  // Named while there are few enough to read; counted after that.
+  const domainName = !chosen.length
+    ? ''
+    : chosen.length <= 3
+      ? chosen.join(', ')
+      : chosen.length + ' domains';
+  const onDomains = domainName ? ' on ' + domainName : '';
 
   // Plain text, escaped wherever it is put into the page: `dir` comes
   // from the query string and is whatever was typed there.
@@ -354,9 +390,11 @@ export async function statsOverview(ctx) {
   <h2>How often they are followed</h2>
   <p class="hint">${esc(counts.total)} or more in total across ${esc(links.length)} link${
     links.length === 1 ? '' : 's'
-  } — ${esc(scopeName)}${selected ? ' on ' + esc(selected) : ''}. These are the counters, which every
-  installation keeps whether or not it records arrivals: two people clicking in the same second can
-  overwrite one another in them, so each figure is a floor rather than an exact count.${
+  } — ${esc(scopeName)}${esc(onDomains)}. These are the counters, which every installation keeps
+  whether or not it records arrivals: two people clicking in the same second can overwrite one
+  another in them, so each figure is a floor rather than an exact count. They are kept a day at a
+  time, so a period shorter than a day shows that day's column; the arrivals below follow the
+  period exactly.${
     truncated
       ? ` More than ${esc(MAX_LINKS)} links match, so this covers the first ${esc(MAX_LINKS)}.`
       : ''
@@ -369,11 +407,7 @@ export async function statsOverview(ctx) {
     counts.lastAt ? { n: fmtTime(counts.lastAt), label: 'Last click' } : null,
   ])}
   ${clickChart(counts.series)}
-  <div class="actions tight">${STAT_DAYS.map((n) =>
-    n === days
-      ? `<span class="btn secondary small current" aria-current="page">${esc(n)} days</span>`
-      : `<a class="btn secondary small" href="${esc(href({ days: n }))}">${esc(n)} days</a>`
-  ).join('')}</div>
+  ${rangeButtons(href, filter.win)}
 </div>
 
 <div class="card">
@@ -399,7 +433,7 @@ export async function statsOverview(ctx) {
   const windowNote = everything
     ? data.more
       ? `The most recent ${WINDOW} arrivals on ${
-          selected || 'each domain'
+          domainName || 'each domain'
         }; anything older is not read here.`
       : `Every arrival still on record: ${data.all.length}, kept for ${policy.retentionDays} day${
           policy.retentionDays === 1 ? '' : 's'
@@ -447,11 +481,17 @@ export async function statsOverview(ctx) {
   ${filterChips(filter, href)}
   ${filterForm({
     action: '/admin/stats',
-    carry:
-      (days === 30 ? '' : hidden('days', String(days))) +
-      (tableRows === TABLE_ROWS ? '' : hidden('rows', String(tableRows))),
+    carry: tableRows === TABLE_ROWS ? '' : hidden('rows', String(tableRows)),
     filter,
-    extra: scopeControls(ctx, { scope, authority: data.authority, selected, dir }),
+    extra: scopeControls(ctx, {
+      scope,
+      authority: data.authority,
+      chosen,
+      dir,
+      links,
+      filter,
+    }),
+    except: ['directory', 'link'],
     clearHref: narrowed ? clearHref(params) : '',
   })}
 </div>
@@ -468,17 +508,15 @@ export async function statsOverview(ctx) {
   ${timePanels(sum)}
 </div>
 
-${facetCards(sum, { href, filter, wide: true, showIp })}
+${facetCards(sum, { href, filter, wide: true, showIp, ipMode: policy.ip })}
 
 <div class="card">
   <h2>Arrivals</h2>
   <p class="hint">Newest first${
-          data.rows.length > tableRows
-            ? `, the latest ${tableRows} of ${data.rows.length}`
-            : ''
+          page.pages > 1 ? `, ${page.from + 1} to ${page.to} of ${page.total}` : ''
         }. Times are UTC.${esc(addressNote(policy.ip))}</p>
-  ${arrivalsTable(data.rows, { href, showIp, wide: true, limit: tableRows })}
-  ${tableActions({ href, shown: tableRows, csvHref: hrefFor(params, {}, { csv: true }) })}
+  ${arrivalsTable(page.slice, { href, showIp, wide: true })}
+  ${tableActions({ href, shown: tableRows, page, csvHref: hrefFor(params, {}, { csv: true }) })}
   <p class="note">The CSV holds every arrival this screen is showing, not just the rows in the
   table, and names the link each one belongs to.</p>
 </div>`;
@@ -486,8 +524,8 @@ ${facetCards(sum, { href, filter, wide: true, showIp })}
   const body = `
 ${flashFrom(url)}
 <h1>Statistics</h1>
-<p class="sub">Across ${esc(scopeName)}${selected ? ' on ' + esc(selected) : ''}. One link's own
-screen goes further back: open it from any bar below, or from the link itself.</p>
+<p class="sub">Across ${esc(scopeName)}${esc(onDomains)}. One link's own screen goes further
+back: open it from any bar below, or from the link itself.</p>
 ${leaderboard}
 ${arrivals}`;
 
