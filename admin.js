@@ -161,6 +161,11 @@ export const MESSAGES = {
   'settings.updated': ['ok', 'Settings saved.'],
   'link.createdMany': ['ok', 'Created on every domain you chose.'],
   'link.moved2': ['ok', 'Moved to the other domain.'],
+  'hits.cleared': ['ok', 'The arrival records for this link were deleted.'],
+  'hits.cleared.partial': [
+    'ok',
+    'Some of the arrival records were deleted; run it again to remove the rest.',
+  ],
   'link.locked': ['ok', 'Password saved. Anyone who had already answered will be asked again.'],
   'link.unlocked': ['ok', 'Password removed. The link resolves without one now.'],
   'audit.purged': ['ok', 'Settings saved. Audit entries past the new retention were removed.'],
@@ -228,8 +233,15 @@ export function signOutHref(ctx) {
   return ctx.impersonator ? EXIT_HREF : '/logout';
 }
 
-/** Pages where a domain filter means something, so the picker is shown. */
-const FILTERABLE = ['/admin', '/admin/links', '/admin/directories'];
+/**
+ * Pages where a domain filter means something and the page has nowhere of
+ * its own to put it, so the picker sits beside the brand instead.
+ *
+ * The links list is not here: it keeps its own Domain field in the filter
+ * row, next to the Directory field that narrows to it. Two pickers for one
+ * choice is one too many, and the choice belongs beside what it changes.
+ */
+const FILTERABLE = ['/admin', '/admin/directories'];
 
 /**
  * The domain picker that sits beside the brand. It submits to the current

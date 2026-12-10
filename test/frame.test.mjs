@@ -253,7 +253,7 @@ section('the editor shows a password and lets it change');
   const page = await (await root.req(edit)).text();
   ok('the current password is shown', page.includes('value="first-secret"'));
   ok('the button offers to change it', page.includes('Update password'));
-  ok('and the shareable form is offered', page.includes('#ptrap=first-secret'));
+  ok('and the shareable form is offered', page.includes('#p=first-secret'));
 
   const ptok = Harness.csrfFor(page, '/admin/links/password');
   await root.req('https://ptra.dev/admin/links/password', {
@@ -274,3 +274,7 @@ section('the editor shows a password and lets it change');
 console.log(`\nframing: ${passed} passed, ${failed} failed`);
 root.restore();
 export default { passed, failed };
+
+// A suite that cannot fail the run is a suite nobody is reading: the
+// runner reads the exit status and nothing else.
+process.exit(failed ? 1 : 0);

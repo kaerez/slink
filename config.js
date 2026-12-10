@@ -72,6 +72,22 @@ export const DEFAULTS = {
     scope: 'openid email profile',
     emailField: 'email',
   },
+  /**
+   * The per-arrival record behind the statistics screen. Off until it is
+   * turned on, and with no visitor address kept until one is asked for:
+   * what this holds identifies a person in the sense data-protection law
+   * means, so the default is the quiet one. See hits.js.
+   */
+  hitLog: {
+    enabled: false,
+    retentionDays: 30,
+    /** 'none' | 'masked' | 'hashed' | 'full'. See IP_MODES in hits.js. */
+    ip: 'none',
+    /** The referring site's host, never the page it was on. */
+    referrer: true,
+    /** Device, browser and city, derived; never the raw user agent. */
+    client: true,
+  },
   geo: {
     blockTor: true,
     blockUnknown: true,

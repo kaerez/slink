@@ -6,6 +6,7 @@
  */
 
 import { ASSET_PREFIX, ASSET_VERSION } from './assets.js';
+import { HASH_PREFIX, shareableUrl } from './linkpass.js';
 import { harden } from './security.js';
 import { turnstileScriptTag, turnstileWidget } from './turnstile.js';
 import { esc, fmtTime } from './util.js';
@@ -224,6 +225,46 @@ export function copyButton(value, { what = 'link', label = '' } = {}) {
   }</button>`;
 }
 
+/**
+ * The explanation of the `#${HASH_PREFIX}` form, shown under a password field.
+ *
+ * It sits with the field rather than in a corner of the screen because the
+ * moment someone decides what the password is, is the moment they want to
+ * know how to hand it over.
+ */
+export function passwordTip(host = '') {
+  const example = (host || 'example.com') + '/deck#' + HASH_PREFIX + 'secret';
+  return `<p class="hint">Put <code>#${esc(HASH_PREFIX)}</code> and the password on the end of the
+link and the prompt never appears: <code>${esc(example)}</code>. The part after
+<code>#</code> never leaves the browser, so it stays out of our logs and out of the referrer sent
+to the destination, and the page clears it from the address bar as soon as it has used it. Anyone
+holding that form of the link has the password, so share it exactly as carefully.</p>`;
+}
+
+/**
+ * The link to share with the password in it, live.
+ *
+ * With `host` and `path` it is written out here and is right with script
+ * off. With `pathField` and `dirField` it is instead assembled in the
+ * browser from the fields named, which is what the create screen needs:
+ * nothing is saved yet and all three parts are still being typed.
+ */
+export function sharePanel({ host = '', path = '', password = '', pathField = '', dirField = '' } = {}) {
+  const url = password && host && path ? shareableUrl(host, path, password) : '';
+  return `<div class="sharepw" data-slink-share${host ? ` data-host="${esc(host)}"` : ''}${
+    path ? ` data-path="${esc(path)}"` : ''
+  }${pathField ? ` data-path-field="${esc(pathField)}"` : ''}${
+    dirField ? ` data-dir-field="${esc(dirField)}"` : ''
+  }${url ? '' : ' hidden'}>
+  <p class="note">Share it as this and nobody is asked for the password:</p>
+  <p class="target-big" data-slink-share-url>${esc(url)}</p>
+  <div class="actions">${copyButton(url, {
+    what: 'the link with its password',
+    label: 'Copy link with password',
+  })}</div>
+</div>`;
+}
+
 /** Status pill for a link or directory row. */
 export function statusBadges(rec) {
   const out = [];
@@ -268,6 +309,100 @@ export function clickChart(series, { height = 56 } = {}) {
     peak
   )} in a day</p>
 </div>`;
+}
+
+/**
+ * A breakdown as labelled bars: the top few of something, biggest first.
+ *
+ * The bar is an SVG rect scaled by its viewBox rather than a width in a
+ * style attribute, which keeps every page this app serves free of inline
+ * styles - the same reason the daily chart is drawn the way it is.
+ */
+export function barList(entries, { total = 0, empty = 'Nothing recorded.' } = {}) {
+  if (!entries || !entries.length) return `<p class="note">${esc(empty)}</p>`;
+  const peak = entries.reduce((m, e) => Math.max(m, e.n), 0) || 1;
+  const rows = entries
+    .map((e) => {
+      const width = Math.max(1, Math.round((e.n / peak) * 100));
+      const share = total ? Math.round((e.n / total) * 100) : 0;
+      const cls = [e.rest ? 'rest' : '', e.on ? 'on' : ''].filter(Boolean).join(' ');
+      // A row that can be drilled into is a link; the one already being
+      // filtered by is a link too, back out of it.
+      const label = e.href
+        ? `<a href="${esc(e.href)}">${esc(e.label)}</a>`
+        : esc(e.label);
+      return `<li${cls ? ` class="${cls}"` : ''}>
+      <span class="bl-label" title="${esc(e.title || e.label)}">${label}</span>
+      <span class="bl-bar"><svg viewBox="0 0 100 8" preserveAspectRatio="none" aria-hidden="true"
+        ><rect x="0" y="0" width="${esc(width)}" height="8" rx="2"></rect></svg></span>
+      <span class="bl-n">${esc(e.n)}${total ? ` <span class="bl-pct">${esc(share)}%</span>` : ''}</span>
+    </li>`;
+    })
+    .join('');
+  return `<ul class="barlist">${rows}</ul>`;
+}
+
+/**
+ * A row of columns, one per entry: the shape of something across a fixed
+ * set of buckets - the hours of a day, the days of a week.
+ *
+ * Drawn the same way as the daily chart and for the same reason: an SVG
+ * scaled by its viewBox keeps every page free of inline styles.
+ */
+export function columnChart(entries, { height = 48, caption = '', empty = '' } = {}) {
+  if (!entries || !entries.length) return '';
+  const peak = entries.reduce((m, e) => Math.max(m, e.n), 0);
+  if (!peak) return `<p class="note">${esc(empty || 'Nothing recorded.')}</p>`;
+  const gap = 2;
+  const barWidth = 8;
+  const width = entries.length * (barWidth + gap) - gap;
+  const bars = entries
+    .map((e, i) => {
+      const h = Math.max(1, Math.round((e.n / peak) * height));
+      return `<rect x="${i * (barWidth + gap)}" y="${height - h}" width="${barWidth}"
+        height="${h}" rx="1"><title>${esc(e.label)}: ${esc(e.n)}</title></rect>`;
+    })
+    .join('');
+  return `<div class="chart">
+  <svg viewBox="0 0 ${width} ${height}" width="100%" height="${height}" role="img"
+       preserveAspectRatio="none" aria-label="${esc(caption || 'Distribution')}, peak ${esc(
+    peak
+  )}">${bars}</svg>
+  ${caption ? `<p class="note">${esc(caption)}</p>` : ''}
+</div>`;
+}
+
+/**
+ * The handful of numbers a screen opens with. A figure nobody can know is
+ * left out rather than shown as zero, which would be a different claim.
+ */
+export function statRow(items) {
+  const cells = items
+    .filter(Boolean)
+    .map(
+      (s) => `<li><span class="stat-n">${esc(s.n)}</span>
+    <span class="stat-k">${esc(s.label)}</span>${
+      s.note ? `<span class="stat-note">${esc(s.note)}</span>` : ''
+    }</li>`
+    )
+    .join('');
+  return cells ? `<ul class="stats">${cells}</ul>` : '';
+}
+
+/**
+ * What a screen is currently narrowed to, each with the way back out. A
+ * filter you cannot see is a filter you will misread the numbers under.
+ */
+export function chips(items) {
+  if (!items || !items.length) return '';
+  const out = items
+    .map(
+      (c) => `<li class="chip"><span class="chip-k">${esc(c.kind)}</span>
+    <span class="chip-v">${esc(c.label)}</span><a class="chip-x" href="${esc(c.href)}"
+      aria-label="Remove the ${esc(c.kind)} filter">&times;</a></li>`
+    )
+    .join('');
+  return `<ul class="chips">${out}</ul>`;
 }
 
 export function pager(prevHref, nextHref) {
@@ -405,14 +540,15 @@ ${alert('error', error)}
   <p class="sub">Enter the password for <code>${esc(host)}/${esc(path)}</code>.</p>
   <form method="post" action="/${esc(path)}" data-no-busy autocomplete="off" data-slink-unlock>
     ${csrfField(csrf)}${hidden('slink-unlock', '1')}${next ? hidden('next', next) : ''}
-    <div class="field">
+    <div class="field" data-slink-unlock-field>
       <label for="f_linkpw">Password</label>
       <input id="f_linkpw" name="password" type="password" required autofocus
         autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"
         data-lpignore="true" data-1p-ignore data-bwignore maxlength="128">
     </div>
     ${turnstileWidget(cfg.turnstileSiteKey, 'unlock')}
-    <div class="actions"><button type="submit">Open the link</button></div>
+    <p class="hint" data-slink-unlock-msg role="status"></p>
+    <div class="actions" data-slink-unlock-go><button type="submit">Open the link</button></div>
   </form>
 </div>`;
   return layout({

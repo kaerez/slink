@@ -135,7 +135,7 @@ section('listings cover every domain by default');
   const links = await (await admin.req('https://ptra.dev/admin/links?scope=all')).text();
   ok('links listing spans domains', links.includes('ptra.cc/') && links.includes('ptra.dev/'));
   ok('links listing says every domain', links.includes('Every link on every domain'));
-  ok('links offers the domain picker in the header', links.includes('>All Domains</option>'));
+  ok('links offers the domain field in its filter row', links.includes('>All domains</option>'));
 
   const filtered = await (await admin.req('https://ptra.dev/admin/links?scope=all&host=ptra.cc')).text();
   ok('filtering to one domain works', filtered.includes('ptra.cc/') && !filtered.includes('>ptra.dev/adm'),
@@ -212,26 +212,30 @@ section('branding and the header domain picker');
   ok('every domain is offered', pick.includes('>ptra.cc<') && pick.includes('>ptra.dev<'));
   ok('static host label is gone', !b.includes('class="hostname"'));
 
-  for (const p of ['/admin/links', '/admin/directories']) {
+  for (const p of ['/admin', '/admin/directories']) {
     const t = await (await admin.req('https://ptra.dev' + p)).text();
     const f = (t.match(/<form class="hostpick"[\s\S]*?<\/form>/) || [''])[0];
     ok(`${p} has the picker posting to itself`, f.includes(`action="${p}"`), f.slice(0, 80));
   }
 
-  // Pages acting on one record must not offer it.
-  for (const p of ['/admin/users', '/admin/settings', '/admin/domains']) {
+  // Pages acting on one record must not offer it, and neither does the
+  // links list: its domain field lives in the filter row, next to the
+  // directory field it narrows.
+  for (const p of ['/admin/users', '/admin/settings', '/admin/domains', '/admin/links']) {
     const t = await (await admin.req('https://ptra.dev' + p)).text();
     ok(`${p} has no picker`, !t.includes('hostpick'));
   }
 
-  // Choosing a domain keeps the other filters.
+  // Choosing a domain keeps the other filters, because they are fields of
+  // the one form rather than a second form carrying hidden copies.
   const withFilters = await (await admin.req('https://ptra.dev/admin/links?scope=all&host=ptra.cc&dir=adm')).text();
-  const ff = (withFilters.match(/<form class="hostpick"[\s\S]*?<\/form>/) || [''])[0];
-  ok('picker carries scope and dir', ff.includes('name="scope"') && ff.includes('name="dir"'));
-  ok('picker reflects the chosen domain', /value="ptra\.cc" selected/.test(ff));
+  const ff = (withFilters.match(/<form method="get" action="\/admin\/links"[\s\S]*?<\/form>/) || [''])[0];
+  ok('filter row carries scope, domain and dir',
+     ff.includes('name="scope"') && ff.includes('name="host"') && ff.includes('name="dir"'));
+  ok('filter row reflects the chosen domain', /value="ptra\.cc" selected/.test(ff));
 
   // And it still works with JavaScript off.
-  ok('picker has a no-JS submit', ff.includes('<button type="submit"'));
+  ok('filter row has a no-JS submit', ff.includes('<button type="submit"'));
 }
 
 /* ----------------------- a directory administrator inside their directory */

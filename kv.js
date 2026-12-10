@@ -16,6 +16,7 @@
  *   uss:<userId>:<sidHash>             per-user session index, for sign-out-everywhere
  *   otp:<loginId>                      OTP challenge (TTL)
  *   cnt:<host>:<pathLc>                approximate click counter
+ *   hit:<host>:<pathLc>:<invTs>:<r>    one arrival (TTL, newest first)
  *   rl:<bucket>                        rate limit counter (TTL)
  *   aud:<invTs>:<rand>                 audit entry (TTL, newest first)
  *   pky:<credentialId>                 passkey, found by what the browser sends
@@ -81,6 +82,10 @@ export const K = {
   otp: (loginId) => 'otp:' + loginId,
   rate: (bucket) => 'rl:' + bucket,
   clicks: (host, pathLc) => 'cnt:' + host + SEP + pathLc,
+  /** One arrival. The trailing separator on the prefix is what keeps the
+   *  records of `a` out of a listing for `a/b` and the other way round. */
+  hit: (host, pathLc, inv, rand) => 'hit:' + host + SEP + pathLc + SEP + inv + SEP + rand,
+  hitPrefix: (host, pathLc) => 'hit:' + host + SEP + pathLc + SEP,
   audit: (invTs, rand) => 'aud:' + invTs + SEP + rand,
   auditPrefix: () => 'aud:',
 };

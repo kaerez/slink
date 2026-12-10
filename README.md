@@ -91,6 +91,7 @@ uss:<userId>:<sidHash>           per-user session index, for sign-out-everywhere
 otp:<loginId>                    sign-in challenge (TTL)
 rl:<bucket>                      rate-limit counter (TTL)
 cnt:<host>:<pathLc>              approximate hit counter
+hit:<host>:<pathLc>:<invTs>:<r>  one arrival (TTL, newest first; off by default)
 aud:<invertedTs>:<rand>          audit entry (TTL, newest first)
 ```
 
@@ -518,20 +519,27 @@ as the five it meant at the time, until the screen is saved once.
 visitor's parameters are merged into the destination and the destination's
 own win: a link pointing at `https://www.google.com/?a=b` sends
 `?qqqq=dddd` on as `?a=b&qqqq=dddd`, while `?a=c` is discarded because the
-link already says what `a` is. Two names are ours and are never forwarded:
-`slink-go`, the continue flag, and `ptrap`, which is what a link password
-travels under in the fragment — a fragment never reaches us, so `?ptrap=`
-is always a mistyped `#`, and passing it on would put the password in the
-destination's logs.
+link already says what `a` is. `slink-go`, the continue flag, is ours and is
+never forwarded. So is `ptrap`, the name a link password used to travel
+under in the fragment: a fragment never reaches us, so `?ptrap=` was always
+a mistyped `#`, and passing it on would put the password in the
+destination's logs. The name it travels under now is `p`, which other
+people's URLs use for their own purposes, so that one is only dropped from
+a link that actually has a password — on an open link `?p=` is forwarded
+like any other parameter.
 
 **A fragment** is never sent to a server at all. The browser keeps it and
 re-attaches it after a redirect, so `example.com/aa#section-3` lands on the
 destination with `#section-3` still on the end, provided the destination
 carries no fragment of its own. An interstitial page in the way — the
 countdown, or the password prompt — ends that: its own navigation starts
-fresh and the fragment stops there. That is also why `#ptrap=` is safe: the
+fresh and the fragment stops there. That is also why `#p=` is safe: the
 page consumes it, clears it from the address bar, and nothing of it reaches
-the destination.
+the destination. It is never written into the password field either — the
+page holds it in a closure, posts it from there and puts the prompt away,
+so it is not in the document for an extension or an onlooker with the
+elements panel open to read back. `#ptrap=` is still read, for links that
+were shared before the name changed.
 
 Redirect codes are 301, 302 (default), 303, 307 and 308. 301 and 308
 responses are cacheable for five minutes; the rest are `no-store`, so a
@@ -673,6 +681,97 @@ The page works without JavaScript via a meta refresh.
 
 ---
 
+## Statistics
+
+Every link has a **Hits** card on its edit screen and an **Arrivals in
+detail** screen behind it (`/admin/links/stats`). Two separate things feed
+them.
+
+**The counter** (`cnt:`) is always there unless it is switched off, holds a
+running total and ninety days of daily buckets, and costs one read and one
+write per arrival. It is a floor rather than a count — see Known limits.
+
+**The per-arrival record** (`hit:`) is off until an administrator turns it
+on in Settings. When it is on, each arrival is written to its own key, so
+there is no read-modify-write to lose: KV's one-write-per-second ceiling is
+per key and no two arrivals share one. The screen reads the most recent
+3,000 of them — three `list` calls, because each key carries its whole row
+in its metadata, so a page costs no reads at all — and from that one window
+it draws the summary, every breakdown, the table and the CSV.
+
+Each arrival holds:
+
+| | |
+|---|---|
+| When | to the second, UTC |
+| Country and continent | always |
+| City and region | where the Cloudflare plan supplies them |
+| Network | the AS organisation and number, e.g. the visitor's ISP |
+| Edge location | the Cloudflare colo that answered |
+| How they arrived | direct, search, social, email, chat or another site, derived from the referrer |
+| Referring site | the referrer's **host**, never the page it was on |
+| Device, system and browser | derived from the user agent, which is itself not stored |
+| Language | the first tag of `Accept-Language`, never the whole header |
+| Destination served | which of the link's per-device destinations answered |
+| Crawler | whether it was an unfurl or a bot rather than a person |
+| Visitor | only in the form the setting below asks for |
+
+A crawler or a chat client unfurling the link is recorded and marked, and
+counted apart from the rest rather than quietly inflating it.
+
+### Reading it
+
+The screen opens with the figures — arrivals, likely people, distinct
+visitors where an address is kept, countries, the busiest day and hour, the
+oldest and newest row — then arrivals per day, per hour of the UTC day and
+per weekday, then a panel per dimension.
+
+**Every bar is a link.** Following one narrows the whole screen to that
+value; following it again widens back out. Narrowings combine, each appears
+as a chip with its own way out, and the date range and the crawler switch
+sit in a form beside them. Nothing is remembered server-side: the filter is
+the query string, so a narrowed screen is a URL to keep or send to a
+colleague.
+
+A filter narrows the window rather than reaching past it — it is still the
+most recent 3,000 arrivals, and the screen says so. The table shows 100,
+250 or 1,000 of them, and **Download as CSV**
+(`/admin/links/stats.csv`) gives every row the screen is showing, under the
+same filter, with the columns there is no room for on screen. Cells that
+begin `=`, `+`, `-` or `@` are prefixed with an apostrophe: a network name
+and a referring host are chosen by whoever sent the request, and a
+spreadsheet treats those as formulae to run.
+
+### What is kept about a visitor
+
+A network address and a city identify a person in the sense data-protection
+law means it. So the default is the quiet one — the record off entirely, and
+no address even once it is on — and the choices are explicit:
+
+- **The visitor's address**: not at all; with the last part removed
+  (`203.0.113.42` → `203.0.113.0`); as a one-way pseudonym, salted with this
+  installation's own `AUTH_SECRET` so it cannot be reversed by hashing the
+  whole of IPv4; or in full.
+- **The referring site**, host only.
+- **The device, system, browser, language and city**, all derived; the raw
+  user agent and the full `Accept-Language` header are dropped. The
+  co-ordinates and postal code some Cloudflare plans offer are never read.
+- **Retention**, 1 to 365 days, default 30.
+
+Each record is written with the retention as its KV lifetime, so shortening
+the period does not shorten what is already stored. A link's own screen can
+delete its records on demand, and deleting a link deletes them with it.
+Reading them is the same permission as changing the link — owner, directory
+administrator, administrator — not everyone who can see the link in a
+listing.
+
+Whether this installation may collect any of it, on what basis, with what
+notice and for how long, is a decision for whoever is accountable for it.
+The software makes the decision explicit and keeps to it; it does not make
+it.
+
+---
+
 ## Security
 
 - **Transport and headers.** HSTS, a strict CSP, `nosniff`, `no-referrer`,
@@ -724,6 +823,11 @@ The page works without JavaScript via a meta refresh.
   says "or more". Counting every hit needs a primitive that can increment —
   a Durable Object, or Analytics Engine — which is a deployment change
   rather than a code one, and nothing else depends on the figure.
+- **A statistics screen describes a window, not all of history.** It
+  summarises the most recent 3,000 arrivals still on record and says so. An
+  older arrival is in neither the summary nor the table, and anything past
+  the retention period is gone for good. The counter above the breakdowns
+  is not windowed and keeps ninety days of daily totals.
 - The same lack of compare-and-set means the twenty-passkey cap per account
   can be passed by registering from two tabs at the same instant. It is a
   sanity bound on how much one account can store, not a security boundary.

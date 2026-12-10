@@ -281,16 +281,26 @@ section('a password can travel in the link fragment');
   // The parsing itself. A fragment never reaches the server, so the page
   // does this; these are the cases the page has to get right.
   const p = (h) => passwordFromHash(h);
-  ok('a plain fragment', p('#ptrap=secret') === 'secret');
-  ok('without the hash', p('ptrap=secret') === 'secret');
-  ok('percent-encoded', p('#ptrap=p%40ss%20word') === 'p@ss word');
-  ok('plus means space', p('#ptrap=a+b') === 'a b');
-  ok('among other parts', p('#x=1&ptrap=mine&y=2') === 'mine');
+  ok('a plain fragment', p('#p=secret') === 'secret');
+  ok('without the hash', p('p=secret') === 'secret');
+  ok('percent-encoded', p('#p=p%40ss%20word') === 'p@ss word');
+  ok('plus means space', p('#p=a+b') === 'a b');
+  ok('among other parts', p('#x=1&p=mine&y=2') === 'mine');
   ok('an unrelated fragment yields nothing', p('#other=1') === '');
   ok('empty yields nothing', p('') === '' && p('#') === '' && p(null) === '');
-  ok('a stray percent is taken literally', p('#ptrap=100%') === '100%');
+  ok('a stray percent is taken literally', p('#p=100%') === '100%');
   ok('the share form round-trips',
      p('#' + shareableUrl('h', 'x', 'p@ss word').split('#')[1]) === 'p@ss word');
+  ok('the share form uses the short name', shareableUrl('h', 'x', 's').endsWith('#p=s'),
+     shareableUrl('h', 'x', 's'));
+
+  // The name used to be `ptrap`. Links carrying it are already written
+  // down in other people's chats and bookmarks, and a fragment the page
+  // stops reading is a prompt they were told they would not get.
+  ok('the old name is still read', p('#ptrap=secret') === 'secret');
+  ok('the old name among other parts', p('#a=1&ptrap=old&b=2') === 'old');
+  ok('a name that merely starts the same is not it', p('#ptraps=no') === '');
+  ok('and the new name wins when both are there', p('#p=new&ptrap=old') === 'new');
 
   // The page has to be able to find the form, and the script has to agree
   // with the module about the prefix.
@@ -298,7 +308,11 @@ section('a password can travel in the link fragment');
   await setPw('frag', 'frag-secret');
   const prompt = await (await guest.req('https://ptra.cc/frag')).text();
   ok('the prompt marks the form for the script', prompt.includes('data-slink-unlock'));
+  ok('and marks the parts to put away', prompt.includes('data-slink-unlock-field') &&
+     prompt.includes('data-slink-unlock-go'));
+  ok('and gives the script somewhere to say why', prompt.includes('data-slink-unlock-msg'));
   ok('the script knows the same prefix', JS.includes(HASH_PREFIX));
+  ok('and still answers to the old name', JS.includes("'ptrap'"));
   ok('the script clears the fragment first', JS.includes('history.replaceState'));
   ok('the script waits for the challenge', JS.includes('cf-turnstile-response'));
   ok('the script never puts it in a URL', !JS.includes('?' + HASH_PREFIX));
@@ -309,10 +323,10 @@ section('a password can travel in the link fragment');
   await create({ path: 'fragq', target: 'example.com/fragq', forwardQuery: '1' });
   await setPw('fragq', 'q-secret');
   const typo = peer(root);
-  const askedQ = await typo.req('https://ptra.cc/fragq?ptrap=q-secret&keep=1');
+  const askedQ = await typo.req('https://ptra.cc/fragq?p=q-secret&ptrap=q-secret&keep=1');
   const bodyQ = await askedQ.text();
-  ok('a query ptrap does not open the link', bodyQ.includes('f_linkpw'));
-  const unlockedQ = await typo.req('https://ptra.cc/fragq?ptrap=q-secret&keep=1', {
+  ok('a query password does not open the link', bodyQ.includes('f_linkpw'));
+  const unlockedQ = await typo.req('https://ptra.cc/fragq?p=q-secret&ptrap=q-secret&keep=1', {
     form: {
       _csrf: Harness.csrf(bodyQ),
       'slink-unlock': '1',
@@ -321,12 +335,24 @@ section('a password can travel in the link fragment');
     },
   });
   const backTo = unlockedQ.headers.get('Location') || '';
-  ok('and is dropped from the unlock redirect', !backTo.includes('ptrap'), backTo);
+  ok('and is dropped from the unlock redirect',
+     !backTo.includes('ptrap') && !backTo.includes('p=q-secret'), backTo);
   ok('while the rest of the query survives', backTo.includes('keep=1'), backTo);
   const landed = await typo.req('https://ptra.cc' + backTo);
   const dest = landed.headers.get('Location') || '';
   ok('so it never reaches the destination', !dest.includes('ptrap') && !dest.includes('q-secret'), dest);
   ok('while the rest of the query still does', dest.includes('keep=1'), dest);
+
+  // `p` is a name other people's URLs really use, so it only counts as
+  // ours on a link that has a password to leak. An open link forwards it
+  // like any other parameter; the old name is ours on every link, because
+  // nothing else was ever going to send it.
+  await create({ path: 'openq', target: 'example.com/openq', forwardQuery: '1' });
+  const openq = await peer(root).req('https://ptra.cc/openq?p=42&ptrap=x&keep=3');
+  const openDest = openq.headers.get('Location') || '';
+  ok('an open link forwards p untouched', openDest.includes('p=42'), openDest);
+  ok('but never the old name', !openDest.includes('ptrap'), openDest);
+  ok('and the rest of the query as well', openDest.includes('keep=3'), openDest);
 
   // The continue flag is ours too, and is dropped the same way.
   const go = await peer(root).req('https://ptra.cc/fragq?slink-go=1&keep=2');
@@ -334,15 +360,22 @@ section('a password can travel in the link fragment');
 
   // The editor explains how to share it.
   const edit = await (await root.req(editHref('ptra.cc', 'frag'))).text();
-  ok('the editor shows the shareable link', edit.includes('#ptrap=frag-secret'));
+  ok('the editor shows the shareable link', edit.includes('#p=frag-secret'));
   ok('with a copy button', edit.includes('Copy link with password'));
   ok('and says the fragment stays in the browser', edit.includes('never leaves the browser'));
   ok('and warns what sharing it means', edit.includes('has the password'));
+  ok('and the tip sits under the field itself',
+     edit.indexOf('data-slink-share-password') < edit.indexOf('#p=frag-secret'));
 
-  // The tip only appears once there is a password to share.
+  // The line is on the screen either way, because the password above it is
+  // typed rather than saved: it is empty and out of the way until there is
+  // something to put in it.
   await create({ path: 'nofrag', target: 'example.com/nofrag' });
   const open = await (await root.req(editHref('ptra.cc', 'nofrag'))).text();
-  ok('an open link gets no tip', !open.includes('Copy link with password'));
+  const blankShare = (open.match(/data-slink-share-url>([^<]*)</) || [])[1];
+  ok('an open link shows no link to share', blankShare === '', String(blankShare));
+  ok('and keeps the line out of the way', /<div class="sharepw"[^>]*\shidden>/.test(open));
+  ok('while still explaining the form', open.includes('never leaves the browser'));
 
   // The server never sees the fragment, so the same request without a
   // password still gets the prompt: the fragment is not a server-side key.
@@ -364,7 +397,7 @@ section('a password can be set as the link is made');
   ok('and is protected straight away', (await hit.text()).includes('This link is protected'));
   const edit = await (await root.req(editHref('ptra.cc', 'born-locked'))).text();
   ok('the editor shows the password', edit.includes('from-the-start'));
-  ok('and the shareable link', edit.includes('#ptrap=from-the-start'));
+  ok('and the shareable link', edit.includes('#p=from-the-start'));
 
   const bad = await create({ path: 'born-bad', target: 'example.com/bb', password: '   ' });
   ok('a whitespace password is refused', (await bad.text()).includes('only whitespace'));
@@ -427,9 +460,9 @@ section('a copy of a link is a copy of all of it');
   });
   const moved = await (await root.req(editHref('ptra.dev', 'moved-orig'))).text();
   ok('a move carries the password', moved.includes('orig-pw'));
-  const tip = (moved.match(/<p class="target-big">([^<]*)<\/p>/) || [])[1];
+  const tip = (moved.match(/<p class="target-big" data-slink-share-url>([^<]*)<\/p>/) || [])[1];
   ok('and the share tip follows to the new domain',
-     tip === 'https://ptra.dev/moved-orig#ptrap=orig-pw', String(tip));
+     tip === 'https://ptra.dev/moved-orig#p=orig-pw', String(tip));
 
   // Duplicating fills the create form with everything but the shortcut.
   const dt = Harness.csrfFor(await (await root.req(editHref('ptra.dev', 'moved-orig'))).text(),
@@ -451,3 +484,7 @@ section('a copy of a link is a copy of all of it');
 console.log(`\nlink passwords: ${passed} passed, ${failed} failed`);
 root.restore();
 export default { passed, failed };
+
+// A suite that cannot fail the run is a suite nobody is reading: the
+// runner reads the exit status and nothing else.
+process.exit(failed ? 1 : 0);

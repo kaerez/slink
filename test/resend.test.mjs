@@ -151,3 +151,7 @@ section('a challenge cannot be resent forever');
 console.log(`\nresend: ${passed} passed, ${failed} failed`);
 h.restore();
 export default { passed, failed };
+
+// A suite that cannot fail the run is a suite nobody is reading: the
+// runner reads the exit status and nothing else.
+process.exit(failed ? 1 : 0);

@@ -134,3 +134,7 @@ check('plain grantee may not manage dir', (await canManageDirectory(cfg, { user:
 check('only admins may set readonly', [canSetReadonly(cfg, admin), canSetReadonly(cfg, other)], [true, false]);
 
 console.log(`permissions: ${pass}/${checks.length} checks passed`);
+
+// A suite that cannot fail the run is a suite nobody is reading: the
+// runner reads the exit status and nothing else.
+process.exit(pass === checks.length ? 0 : 1);

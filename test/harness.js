@@ -113,7 +113,7 @@ export class Harness {
    * Issue a request through the worker. `form` sends a urlencoded POST;
    * `json` sends a JSON one, which is what the passkey endpoints take.
    */
-  async req(url, { method = 'GET', form, json, country = 'IL', headers = {}, cookies = true } = {}) {
+  async req(url, { method = 'GET', form, json, country = 'IL', cf = {}, headers = {}, cookies = true } = {}) {
     const target = new URL(url);
     const host = target.hostname;
     const init = { method, headers: { ...headers } };
@@ -150,8 +150,10 @@ export class Harness {
     if (!('CF-Connecting-IP' in init.headers)) init.headers['CF-Connecting-IP'] = this.ip;
 
     const request = new Request(target.toString(), init);
+    // What Cloudflare would have attached. `cf` lets a test add the fields
+    // that only some plans carry, such as the city and the network's name.
     Object.defineProperty(request, 'cf', {
-      value: { country, colo: 'TLV', asn: 1234 },
+      value: { country, colo: 'TLV', asn: 1234, ...cf },
       configurable: true,
     });
 

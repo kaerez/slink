@@ -139,3 +139,7 @@ section('the start date can be changed');
 console.log(`\nscheduling: ${passed} passed, ${failed} failed`);
 root.restore();
 export default { passed, failed };
+
+// A suite that cannot fail the run is a suite nobody is reading: the
+// runner reads the exit status and nothing else.
+process.exit(failed ? 1 : 0);

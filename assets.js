@@ -5,7 +5,7 @@
  * entirely. Page-specific values reach the script through `data-` attributes.
  */
 
-import { HASH_PREFIX } from './linkpass.js';
+import { HASH_PREFIX, LEGACY_PASSWORD_PARAM, PASSWORD_PARAM } from './linkpass.js';
 import { LOGO_SVG } from './logo.js';
 import { harden } from './security.js';
 
@@ -113,6 +113,53 @@ nav.main a[aria-current=page]{background:var(--bg);color:var(--ink);font-weight:
 .chart svg{display:block;overflow:visible}
 .chart rect{fill:var(--accent,currentColor);opacity:.75}
 .chart rect:hover{opacity:1}
+/* A breakdown: label, bar, count. The grid is what keeps the bars lined up
+   when the labels are of wildly different lengths. */
+.barlist{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:6px}
+.barlist li{display:grid;grid-template-columns:minmax(0,10em) 1fr auto;gap:10px;align-items:center;font-size:13px}
+.barlist .bl-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.barlist .bl-bar{min-width:0}
+.barlist .bl-bar svg{display:block;width:100%;height:8px}
+.barlist .bl-bar rect{fill:var(--accent,currentColor);opacity:.75}
+.barlist .rest .bl-bar rect{opacity:.35}
+.barlist .rest .bl-label{color:var(--muted)}
+.barlist .bl-n{font-variant-numeric:tabular-nums;color:var(--muted)}
+.barlist .bl-pct{opacity:.7}
+.barlist .bl-label a{color:inherit;text-decoration:none;border-bottom:1px dotted var(--line)}
+.barlist .bl-label a:hover,.barlist .bl-label a:focus{color:var(--accent);border-bottom-color:var(--accent)}
+/* The row the screen is already narrowed to: its link leads back out. */
+.barlist .on .bl-label a{color:var(--accent);border-bottom-style:solid}
+.barlist .on .bl-bar rect{opacity:1}
+/* Several breakdowns side by side, one per question. */
+.panels{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:18px}
+.panels h3{margin:0 0 4px}
+.panels>div{min-width:0}
+/* The figures a statistics screen opens with. */
+.stats{list-style:none;margin:0 0 14px;padding:0;display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:12px}
+.stats li{display:flex;flex-direction:column;gap:1px;padding:10px 12px;min-width:0;
+  border:1px solid var(--line);border-radius:8px;
+  background:color-mix(in srgb,var(--line) 12%,transparent)}
+.stats .stat-n{font-size:20px;font-weight:650;letter-spacing:-.01em;
+  font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.stats .stat-k{color:var(--muted);font-size:12.5px}
+.stats .stat-note{color:var(--muted);font-size:11.5px;opacity:.85}
+/* What the screen is narrowed to, each with the way back out. */
+.chips{list-style:none;margin:0 0 12px;padding:0;display:flex;flex-wrap:wrap;gap:8px}
+.chips .chip{display:inline-flex;align-items:center;gap:6px;max-width:100%;
+  padding:3px 4px 3px 9px;border:1px solid var(--line);border-radius:999px;font-size:12.5px;
+  background:var(--panel)}
+.chips .chip-k{color:var(--muted)}
+.chips .chip-v{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+.chips .chip-x{display:inline-flex;align-items:center;justify-content:center;
+  width:18px;height:18px;border-radius:999px;text-decoration:none;color:var(--muted);
+  background:color-mix(in srgb,var(--line) 40%,transparent)}
+.chips .chip-x:hover,.chips .chip-x:focus{color:var(--accent-ink);background:var(--danger)}
+/* The filter row: dates and a switch, laid out like any other field row. */
+.filters{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end}
+.filters .field{margin:0;flex:1 1 150px;min-width:0}
+.filters .actions{margin-top:0}
+@media (max-width:640px){.barlist li{grid-template-columns:minmax(0,7em) 1fr auto}}
 .qrwrap{display:flex;gap:18px;flex-wrap:wrap;align-items:flex-start}
 .qrwrap form{flex:1 1 260px;min-width:0}
 /* The big code on the QR card. Scoped to that card, because the floating
@@ -134,6 +181,13 @@ details.group[open]>summary{margin-bottom:6px}
 .target-big{word-break:break-all;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;
   font-size:1.05em;margin:14px 0;padding:12px;border:1px solid var(--line);border-radius:8px;
   background:color-mix(in srgb,var(--line) 18%,transparent)}
+/* The share line under a password field: the same address, said quietly,
+   so it reads as a consequence of the field above it rather than as a
+   second thing to fill in. */
+.sharepw{margin:0 0 14px;padding:0 0 0 10px;border-left:3px solid var(--line)}
+.sharepw .note{margin:0}
+.sharepw .target-big{margin:6px 0 0;font-size:.95em;padding:9px}
+.sharepw .actions{margin-top:8px}
 body.framed{margin:0;padding:0;height:100vh;overflow:hidden;display:flex;flex-direction:column}
 .slink-frame{flex:1 1 auto;width:100%;border:0;display:block}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);
@@ -184,6 +238,9 @@ button.danger,.btn.danger{background:transparent;color:var(--danger);border-colo
 button.link{background:none;border:none;color:var(--accent);padding:0;font-weight:400;
   text-decoration:underline;width:auto}
 button.small,.btn.small{padding:5px 10px;font-size:13px}
+/* The one of a row of choices you are already looking at: the same shape as
+   the links beside it, and plainly not another one of them. */
+.btn.current{background:var(--line);border-color:var(--line);color:var(--ink);cursor:default}
 /* Icon buttons: square, quiet until pointed at, and large enough to hit on
    a touch screen even though the glyph inside is 16px. */
 .iconbtn{display:inline-flex;align-items:center;justify-content:center;gap:6px;width:32px;height:32px;
@@ -283,6 +340,24 @@ export const JS = `
   // Lets CSS hide controls that only exist for the no-JavaScript path.
   document.documentElement.classList.add('js');
 
+  // The two halves of one address: the directory select carries its own
+  // domain inside its value, the way the server reads it, so the place is
+  // taken from there rather than paired together from two controls that
+  // can disagree. The QR panel and the share line both read it this way.
+  var place = function (dirSel) {
+    var raw = String((dirSel && dirSel.value) || '');
+    var cut = raw.indexOf('/');
+    if (cut < 0) return { host: raw, dir: '' };
+    return { host: raw.slice(0, cut), dir: raw.slice(cut + 1).replace(/^\\/+|\\/+$/g, '') };
+  };
+
+  // The same shape the server accepts, so a half-typed path asks for
+  // nothing rather than producing a request that can only be refused.
+  var usable = function (value) {
+    var v = String(value || '').replace(/^\\/+|\\/+$/g, '');
+    return v !== '' && /^[A-Za-z0-9_-]+(\\/[A-Za-z0-9_-]+)*$/.test(v) ? v : '';
+  };
+
   // A password carried in the fragment: \`#${HASH_PREFIX}secret\`.
   //
   // A fragment never reaches the server, so this is the only place it can
@@ -290,13 +365,22 @@ export const JS = `
   // happens, so it does not survive into the next page, get carried to the
   // destination by the redirect, or sit in the history for the next person
   // at this machine.
+  //
+  // It is never written into the field, either: it stays in this closure
+  // and is posted from there, so the prompt can be put away and nothing is
+  // left in the page for a bystander, an extension or the elements panel
+  // to read back. A closed shadow root would not do instead - an input
+  // inside one is not part of the form and never gets submitted.
   var unlock = document.querySelector('[data-slink-unlock]');
   if (unlock && location.hash) {
     var carried = '';
     var parts = location.hash.replace(/^#/, '').split('&');
     for (var i = 0; i < parts.length; i++) {
-      if (parts[i].indexOf('${HASH_PREFIX}') !== 0) continue;
-      var raw = parts[i].slice(${HASH_PREFIX.length}).replace(/\\+/g, ' ');
+      var eq = parts[i].indexOf('=');
+      if (eq < 0) continue;
+      var named = parts[i].slice(0, eq);
+      if (named !== '${PASSWORD_PARAM}' && named !== '${LEGACY_PASSWORD_PARAM}') continue;
+      var raw = parts[i].slice(eq + 1).replace(/\\+/g, ' ');
       try { carried = decodeURIComponent(raw); } catch (e) { carried = raw; }
       break;
     }
@@ -306,20 +390,75 @@ export const JS = `
       } catch (e) {
         location.hash = '';
       }
-      var pwField = unlock.querySelector('input[type="password"]');
-      if (pwField) pwField.value = carried;
 
-      // Wait for the challenge to produce a token, then submit exactly as
-      // pressing the button would. If it never arrives, the form is simply
-      // left filled in for the person to submit themselves.
+      var pwField = unlock.querySelector('input[type="password"]');
+      var pwBox = unlock.querySelector('[data-slink-unlock-field]');
+      var pwGo = unlock.querySelector('[data-slink-unlock-go]');
+      var pwSay = unlock.querySelector('[data-slink-unlock-msg]');
+      var pwAsk = function (on) {
+        if (pwBox) pwBox.hidden = !on;
+        if (pwGo) pwGo.hidden = !on;
+      };
+      var pwFail = function (message) {
+        carried = '';
+        pwAsk(true);
+        if (pwSay) pwSay.textContent = message;
+        // The challenge token is spent whether or not the answer was
+        // right, so the widget has to be asked for another one.
+        try {
+          if (window.turnstile && window.turnstile.reset) window.turnstile.reset();
+        } catch (e) {}
+        if (pwField) { try { pwField.focus(); } catch (e) {} }
+      };
+
+      // Anything without fetch falls back to what this did before: fill
+      // the field in and submit the form.
+      var pwPost = window.fetch && window.FormData && window.URLSearchParams
+        ? function () {
+            var sending = new FormData(unlock);
+            sending.set('password', carried);
+            window.fetch(unlock.getAttribute('action') || location.pathname, {
+              method: 'POST',
+              credentials: 'same-origin',
+              redirect: 'manual',
+              headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+              body: new URLSearchParams(sending).toString()
+            }).then(function (res) {
+              // A redirect we are not allowed to read is the success: the
+              // unlock cookie arrived with it, so asking for the link
+              // again now goes straight through.
+              if (res.type === 'opaqueredirect' || res.status === 0 ||
+                  (res.status > 299 && res.status < 400)) {
+                carried = '';
+                location.replace(location.pathname + location.search);
+                return;
+              }
+              pwFail('That password was not accepted. Type it to try again.');
+            }, function () {
+              pwFail('The link could not be opened just now. Type the password to try again.');
+            });
+          }
+        : function () {
+            if (pwField) pwField.value = carried;
+            pwAsk(true);
+            unlock.submit();
+          };
+
+      pwAsk(false);
+      if (pwSay) pwSay.textContent = 'Opening the link…';
+
+      // Wait for the challenge to produce a token, then send. If it never
+      // arrives the prompt comes back, rather than the page sitting there
+      // looking like it is still working.
       var waited = 0;
       var poll = setInterval(function () {
         var token = unlock.querySelector('[name="cf-turnstile-response"]');
-        if (token && token.value) {
+        if (!unlock.querySelector('.cf-turnstile') || (token && token.value)) {
           clearInterval(poll);
-          unlock.submit();
+          pwPost();
         } else if (++waited > 60) {
           clearInterval(poll);
+          pwFail('The check did not finish. Type the password to try again.');
         }
       }, 250);
     }
@@ -337,7 +476,10 @@ export const JS = `
   // Domain and Directory describe one choice between them, so the second
   // is narrowed to the first. Every option is in the markup for a browser
   // without JavaScript, which is why this prunes rather than fetches; the
-  // submit checks the pair whichever way it arrives.
+  // submit checks the pair whichever way it arrives. Two pages use it: the
+  // create form, where a place belongs to exactly one domain, and the links
+  // filter, where a directory name can exist on several and "All domains"
+  // is a choice.
   var dirPick = document.querySelector('select[data-slink-places]');
   var hostPick = document.getElementById('f_host');
   if (dirPick && hostPick) {
@@ -346,13 +488,22 @@ export const JS = `
       var src = dirPick.options[p];
       every.push({ value: src.value, label: src.textContent, host: src.getAttribute('data-host') });
     }
+    // The domains an option belongs to, space separated. An option naming
+    // none belongs to all of them - that is the filter's "Anywhere" row -
+    // and so does every option while the domain chosen is "all".
+    var fits = function (owners, want) {
+      if (owners === null || want === 'all') return true;
+      var list = owners.split(' ');
+      for (var r = 0; r < list.length; r++) if (list[r] === want) return true;
+      return false;
+    };
     var narrow = function (keep) {
       var want = hostPick.value;
       while (dirPick.options.length) dirPick.remove(0);
       for (var q = 0; q < every.length; q++) {
-        if (every[q].host !== want) continue;
+        if (!fits(every[q].host, want)) continue;
         var made = new Option(every[q].label, every[q].value);
-        made.setAttribute('data-host', every[q].host);
+        if (every[q].host !== null) made.setAttribute('data-host', every[q].host);
         dirPick.add(made);
       }
       if (keep) dirPick.value = keep;
@@ -648,26 +799,8 @@ export const JS = `
     // The directory is half of the short link and was being left out, so a
     // link in a directory advertised a code for a shortcut at the domain
     // root - a working code for the wrong link, which is worse than none.
-    //
-    // The directory select carries its own domain inside the same value,
-    // the way the server reads it, so the place is taken from there rather
-    // than paired together from two controls that can disagree.
-    var place = function () {
-      var raw = String((dirField && dirField.value) || '');
-      var cut = raw.indexOf('/');
-      if (cut < 0) return { host: raw, dir: '' };
-      return { host: raw.slice(0, cut), dir: raw.slice(cut + 1).replace(/^\\/+|\\/+$/g, '') };
-    };
-
-    // The same shape the server accepts, so a half-typed path asks for
-    // nothing rather than producing a request that can only be refused.
-    var usable = function (value) {
-      var v = String(value || '').replace(/^\\/+|\\/+$/g, '');
-      return v !== '' && /^[A-Za-z0-9_-]+(\\/[A-Za-z0-9_-]+)*$/.test(v) ? v : '';
-    };
-
     var paint = function () {
-      var at = place();
+      var at = place(dirField);
       var segment = usable(pathField && pathField.value);
       var host = at.host || (hostField && hostField.value) || qrBox.getAttribute('data-host') || '';
       var dir = usable(at.dir);
@@ -709,6 +842,59 @@ export const JS = `
     // read above, so this still has to be listened for.
     if (hostField) hostField.addEventListener('change', schedule);
     paint();
+  }
+
+  // The link to share with the password inside it. The password is still
+  // being typed, and on the create screen so are the domain, the directory
+  // and the shortcut, so this is drawn from what the form holds right now
+  // rather than from anything saved.
+  var share = document.querySelector('[data-slink-share]');
+  if (share) {
+    var shareOut = share.querySelector('[data-slink-share-url]');
+    var shareCopy = share.querySelector('[data-copy]');
+    var sharePw = document.querySelector('[data-slink-share-password]');
+    var shareNamed = function (attr, prefix) {
+      var named = share.getAttribute(attr);
+      return named ? document.querySelector(prefix + '[name="' + named + '"]') : null;
+    };
+    var sharePath = shareNamed('data-path-field', '');
+    var shareDir = shareNamed('data-dir-field', 'select');
+    var shareHost = sharePath ? document.querySelector('select[name="host"]') : null;
+
+    var shareDraw = function () {
+      var secret = sharePw ? String(sharePw.value || '') : '';
+      var atHost = share.getAttribute('data-host') || '';
+      var atPath = share.getAttribute('data-path') || '';
+      // Where the screen carries the fields, they are the truth; the
+      // attributes are for the screen that has none of them to read.
+      if (sharePath) {
+        var at = place(shareDir);
+        var segment = usable(sharePath.value);
+        var dir = usable(at.dir);
+        atHost = at.host || (shareHost && shareHost.value) || atHost;
+        atPath = segment ? (dir ? dir + '/' + segment : segment) : '';
+      }
+      if (!secret || !atHost || !atPath) {
+        share.hidden = true;
+        return;
+      }
+      var made = 'https://' + atHost + '/' + atPath + '#${HASH_PREFIX}' + encodeURIComponent(secret);
+      if (shareOut) shareOut.textContent = made;
+      if (shareCopy) shareCopy.setAttribute('data-copy', made);
+      share.hidden = false;
+    };
+
+    if (sharePw) {
+      sharePw.addEventListener('input', shareDraw);
+      sharePw.addEventListener('change', shareDraw);
+    }
+    if (sharePath) {
+      sharePath.addEventListener('input', shareDraw);
+      sharePath.addEventListener('change', shareDraw);
+    }
+    if (shareDir) shareDir.addEventListener('change', shareDraw);
+    if (shareHost) shareHost.addEventListener('change', shareDraw);
+    shareDraw();
   }
 
   // Suggest the shortcut path from the destination when the field is empty.
