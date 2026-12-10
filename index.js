@@ -550,6 +550,10 @@ async function route(request, env, exec) {
   return handleRedirect(ctx);
 }
 
+// The runtime looks the Durable Object class up on the entry module, so
+// the counter is re-exported here rather than only defined in its own.
+export { ClickCounter } from './counter.js';
+
 export default {
   async fetch(request, env, exec) {
     try {
