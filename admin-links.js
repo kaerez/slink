@@ -37,27 +37,28 @@ import { resolveDomain } from './domains.js';
 import { capabilityAllowed, describeCapability } from './capabilities.js';
 import { createEverywhere, moveLink } from './linkmove.js';
 import {
-  CHANNEL_LABELS,
-  channelOf,
   csvOf,
-  DEVICE_LABELS,
   deleteHits,
-  FACET_BY_KEY,
-  FACETS,
-  facetLabel,
   filtered,
   hitPolicy,
   listHits,
   matches,
-  NONE,
   parseFilter,
-  slotLabel,
   summarize,
   TABLE_ROWS,
   TABLE_SIZES,
-  whereFrom,
   WINDOW,
 } from './hits.js';
+import {
+  addressNote,
+  arrivalsTable,
+  facetCards,
+  filterChips,
+  filterForm,
+  glance,
+  tableActions,
+  timePanels,
+} from './statsview.js';
 import { hasPassword, MAX_PASSWORD, readPassword, setPassword } from './linkpass.js';
 import {
   DEFAULT_LOGO_SCALE,
@@ -114,13 +115,10 @@ import {
   csrfField,
   field,
   hidden,
-  chips,
-  columnChart,
   icon,
   passwordTip,
   select,
   sharePanel,
-  statRow,
   statusBadges,
   textarea,
 } from './views.js';
@@ -2295,66 +2293,13 @@ async function statsRows(ctx, host, pathLc) {
   };
 }
 
-/**
- * One breakdown: its heading, its bars, and a link out of every bar.
- *
- * Clicking a bar narrows the screen to that value; clicking the one already
- * chosen widens it again, which is also why it is still drawn.
- */
-function facetPanel(facet, entries, total, params) {
-  const chosen = params.get(facet.param);
-  const rows = entries.map((e) => {
-    if (e.rest) return e;
-    const value = e.value === '' ? NONE : e.value;
-    const on = chosen !== null && chosen === value;
-    return {
-      ...e,
-      on,
-      href: statsHref(params, { [facet.param]: on ? null : value }),
-      title: on ? 'Stop narrowing to ' + e.label : 'Narrow to ' + e.label,
-    };
-  });
-  return `<div><h3>${esc(facet.title)}</h3>${barList(rows, {
-    total,
-    empty: 'Nothing recorded.',
-  })}</div>`;
-}
-
-/** Everything the screen is narrowed to, each with the way back out. */
-function statsChips(params, filter) {
-  const out = [];
-  for (const facet of FACETS) {
-    const value = filter.picks[facet.key];
-    if (value === undefined) continue;
-    out.push({
-      kind: facet.title,
-      label: value === NONE ? facet.blank : facetLabel(facet, value),
-      href: statsHref(params, { [facet.param]: null }),
-    });
-  }
-  if (filter.from || filter.to) {
-    out.push({
-      kind: 'Dates',
-      label: (filter.from || 'the beginning') + ' to ' + (filter.to || 'now'),
-      href: statsHref(params, { from: null, to: null }),
-    });
-  }
-  if (filter.bots !== 'all') {
-    out.push({
-      kind: 'Crawlers',
-      label: filter.bots === 'only' ? 'Crawlers only' : 'People only',
-      href: statsHref(params, { bots: null }),
-    });
-  }
-  return out;
-}
-
 async function statsPage(ctx) {
   const { cfg, url } = ctx;
   const found = await statsSubject(ctx);
   if (!found.ok) return found.response;
   const { host, pathLc, link } = found;
   const params = url.searchParams;
+  const href = (changes) => statsHref(params, changes);
 
   const asked = Number.parseInt(params.get('days'), 10);
   const days = STAT_DAYS.includes(asked) ? asked : 30;
@@ -2369,60 +2314,12 @@ async function statsPage(ctx) {
   const wantRows = Number.parseInt(params.get('rows'), 10);
   const tableRows = TABLE_SIZES.includes(wantRows) ? wantRows : TABLE_ROWS;
 
-  const cell = (facet, value, text) => {
-    const shown = text === undefined ? facetLabel(facet, value) : text;
-    if (!shown || shown === facet.blank) return '—';
-    return `<a href="${esc(
-      statsHref(params, { [facet.param]: value === '' ? NONE : value })
-    )}">${esc(shown)}</a>`;
-  };
-  const byKey = (key) => FACET_BY_KEY.get(key);
-
-  const table = rows
-    .slice(0, tableRows)
-    .map(
-      (r) => `<tr>
-      <td class="num">${esc(fmtTime(r.t))}</td>
-      <td>${cell(byKey('country'), r.c || '')}${
-        whereFrom(r) ? `<span class="sub-cell">${esc(whereFrom(r))}</span>` : ''
-      }${r.x ? ' <span class="badge ro">crawler</span>' : ''}</td>
-      <td>${esc(r.n || '—')}${r.o ? `<span class="sub-cell">${esc(r.o)}</span>` : ''}</td>
-      <td>${esc(
-        [DEVICE_LABELS[r.d] || r.d, r.p, r.b].filter(Boolean).join(' · ') || '—'
-      )}${r.l ? `<span class="sub-cell">${esc(r.l)}</span>` : ''}</td>
-      <td>${cell(byKey('referrer'), r.f || '', r.f || 'Direct')}<span class="sub-cell">${esc(
-        CHANNEL_LABELS[channelOf(r.f)]
-      )}</span></td>
-      <td>${esc(slotLabel(r.s))}</td>
-      ${showIp ? `<td class="num">${cell(byKey('visitor'), r.i || '')}</td>` : ''}
-    </tr>`
-    )
-    .join('');
-
   // What the screen is actually describing, said once rather than implied.
   const windowNote = more
     ? `The most recent ${WINDOW} arrivals still on record; anything older is not read here.`
     : `Every arrival still on record: ${all.length}, kept for ${policy.retentionDays} day${
         policy.retentionDays === 1 ? '' : 's'
       }.`;
-
-  const glance = statRow([
-    { n: sum.total, label: narrowed ? 'Arrivals shown' : 'Arrivals', note: narrowed ? 'of ' + all.length : '' },
-    {
-      n: sum.people,
-      label: 'Likely people',
-      note: sum.bots ? sum.bots + ' crawler or unfurl' : 'no crawlers',
-    },
-    // Only answerable where an address or a pseudonym is kept: with nothing
-    // to tell two arrivals apart by, "how many people" has no answer, and a
-    // zero there would be a different claim from "cannot be known".
-    showIp ? { n: sum.visitors, label: 'Distinct visitors', note: 'by recorded address' } : null,
-    { n: sum.facets.country.filter((e) => !e.rest).length, label: 'Countries' },
-    sum.busiestDay ? { n: sum.busiestDay.n, label: 'Busiest day', note: sum.busiestDay.label } : null,
-    sum.busiestHour ? { n: sum.busiestHour.n, label: 'Busiest hour', note: sum.busiestHour.label } : null,
-    { n: fmtTime(sum.last), label: 'Most recent' },
-    { n: fmtTime(sum.first), label: 'Oldest shown' },
-  ]);
 
   const body = `
 ${flashFrom(url)}
@@ -2431,7 +2328,7 @@ ${flashFrom(url)}
     host
   )}/${esc(link.path)}${icon('external', { cls: 'ic-out' })}</a> &middot; <a href="${esc(
     linkEditHref(host, pathLc)
-  )}">Edit this link</a></p>
+  )}">Edit this link</a> &middot; <a href="/admin/stats">All your links</a></p>
 
 <div class="card">
   <h2>How often it is followed</h2>
@@ -2442,9 +2339,7 @@ ${flashFrom(url)}
   <div class="actions tight">${STAT_DAYS.map((n) =>
     n === days
       ? `<span class="btn secondary small current" aria-current="page">${esc(n)} days</span>`
-      : `<a class="btn secondary small" href="${esc(
-          statsHref(params, { days: n })
-        )}">${esc(n)} days</a>`
+      : `<a class="btn secondary small" href="${esc(href({ days: n }))}">${esc(n)} days</a>`
   ).join('')}</div>
 </div>
 
@@ -2475,128 +2370,35 @@ ${
             ? ` ${esc(sum.bots)} of the arrivals shown look like a crawler or a chat client unfurling the link rather than a person.`
             : ''
         } A filter narrows that window rather than reaching past it. Every bar below is a link: follow one to narrow by it, follow it again to widen back out.</p>
-  ${chips(statsChips(params, filter))}
-  <form method="get" action="/admin/links/stats">
-    ${hidden('host', host)}${hidden('path', pathLc)}${
-          days === 30 ? '' : hidden('days', String(days))
-        }${tableRows === TABLE_ROWS ? '' : hidden('rows', String(tableRows))}
-    ${FACETS.filter((f) => filter.picks[f.key] !== undefined)
-      .map((f) => hidden(f.param, filter.picks[f.key]))
-      .join('')}
-    <div class="filters">
-      ${field({ name: 'from', label: 'From (UTC)', type: 'date', value: filter.from })}
-      ${field({ name: 'to', label: 'To (UTC)', type: 'date', value: filter.to })}
-      ${select({
-        name: 'bots',
-        label: 'Crawlers and unfurls',
-        value: filter.bots,
-        options: [
-          { value: 'all', label: 'Include them' },
-          { value: 'none', label: 'Leave them out' },
-          { value: 'only', label: 'Only them' },
-        ],
-      })}
-      <div class="actions">
-        <button type="submit" class="secondary">Apply</button>
-        ${
-          narrowed
-            ? `<a class="btn secondary" href="${esc(
-                statsLink(host, pathLc, days === 30 ? 0 : days)
-              )}">Clear</a>`
-            : ''
-        }
-      </div>
-    </div>
-  </form>
+  ${filterChips(filter, href)}
+  ${filterForm({
+    action: '/admin/links/stats',
+    carry:
+      hidden('host', host) +
+      hidden('path', pathLc) +
+      (days === 30 ? '' : hidden('days', String(days))) +
+      (tableRows === TABLE_ROWS ? '' : hidden('rows', String(tableRows))),
+    filter,
+    clearHref: narrowed ? statsLink(host, pathLc, days === 30 ? 0 : days) : '',
+  })}
 </div>
 
 <div class="card">
   <h2>At a glance</h2>
-  ${glance}
+  ${glance(sum, { total: all.length, narrowed, showIp })}
   ${clickChart(sum.days)}
-  <div class="panels">
-    <div><h3>Hour of the day (UTC)</h3>${columnChart(sum.hours, {
-      caption: 'Midnight to 23:00, UTC',
-      empty: 'Nothing recorded.',
-    })}</div>
-    <div><h3>Day of the week</h3>${columnChart(sum.weekdays, {
-      caption: 'Sunday to Saturday',
-      empty: 'Nothing recorded.',
-    })}</div>
-  </div>
+  ${timePanels(sum)}
 </div>
 
-<div class="card">
-  <h2>Where they came from</h2>
-  <div class="panels">
-    ${facetPanel(byKey('country'), sum.facets.country, sum.total, params)}
-    ${facetPanel(byKey('place'), sum.facets.place, sum.total, params)}
-    ${facetPanel(byKey('continent'), sum.facets.continent, sum.total, params)}
-    ${facetPanel(byKey('network'), sum.facets.network, sum.total, params)}
-    ${facetPanel(byKey('edge'), sum.facets.edge, sum.total, params)}
-  </div>
-</div>
-
-<div class="card">
-  <h2>How they got here</h2>
-  <div class="panels">
-    ${facetPanel(byKey('channel'), sum.facets.channel, sum.total, params)}
-    ${facetPanel(byKey('referrer'), sum.facets.referrer, sum.total, params)}
-  </div>
-</div>
-
-<div class="card">
-  <h2>What they used</h2>
-  <div class="panels">
-    ${facetPanel(byKey('device'), sum.facets.device, sum.total, params)}
-    ${facetPanel(byKey('platform'), sum.facets.platform, sum.total, params)}
-    ${facetPanel(byKey('browser'), sum.facets.browser, sum.total, params)}
-    ${facetPanel(byKey('language'), sum.facets.language, sum.total, params)}
-  </div>
-</div>
-
-<div class="card">
-  <h2>What they were served</h2>
-  <div class="panels">
-    ${facetPanel(byKey('slot'), sum.facets.slot, sum.total, params)}
-    ${
-      showIp
-        ? facetPanel(byKey('visitor'), sum.facets.visitor, sum.total, params)
-        : `<div><h3>Visitor</h3><p class="note">No address is recorded, so one visitor arriving twice cannot be told from two arriving once.</p></div>`
-    }
-  </div>
-</div>
+${facetCards(sum, { href, filter, showIp })}
 
 <div class="card">
   <h2>Arrivals</h2>
   <p class="hint">Newest first${
           rows.length > tableRows ? `, the latest ${tableRows} of ${rows.length}` : ''
-        }. Times are UTC.${
-          showIp
-            ? ' Addresses are recorded ' +
-              (policy.ip === 'masked'
-                ? 'with the last part removed.'
-                : policy.ip === 'hashed'
-                  ? 'as a one-way pseudonym: the same visitor reads the same twice, and the address itself is not stored.'
-                  : 'in full.')
-            : ''
-        }</p>
-  <div class="tablewrap"><table class="cards-sm"><thead><tr>
-    <th>When</th><th>Where</th><th>Network</th><th>Device</th><th>Came from</th><th>Served</th>
-    ${showIp ? '<th>Visitor</th>' : ''}
-  </tr></thead><tbody>${table}</tbody></table></div>
-  <div class="actions">
-    ${TABLE_SIZES.map((n) =>
-      n === tableRows
-        ? `<span class="btn secondary small current" aria-current="page">${esc(n)} rows</span>`
-        : `<a class="btn secondary small" href="${esc(
-            statsHref(params, { rows: n === TABLE_ROWS ? null : n })
-          )}">${esc(n)} rows</a>`
-    ).join('')}
-    <a class="btn secondary small" href="${esc(
-      statsHref(params, {}, { csv: true })
-    )}">Download as CSV</a>
-  </div>
+        }. Times are UTC.${esc(addressNote(policy.ip))}</p>
+  ${arrivalsTable(rows, { href, showIp, limit: tableRows })}
+  ${tableActions({ href, shown: tableRows, csvHref: statsHref(params, {}, { csv: true }) })}
   <p class="note">The CSV holds every arrival this screen is showing, not just the rows in the table, and the same columns plus the ones there is no room for here.</p>
 </div>
 

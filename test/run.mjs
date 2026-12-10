@@ -33,6 +33,7 @@ const suites = [
   'test/linkfilter.test.mjs',
   'test/unlockfrag.test.mjs',
   'test/hits.test.mjs',
+  'test/statstab.test.mjs',
   'test/lag.test.mjs',
 ];
 

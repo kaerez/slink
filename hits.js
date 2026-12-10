@@ -374,11 +374,23 @@ export async function recordHit(cfg, { host, pathLc, request, ip, slot = 'defaul
       x: isCrawler(request) ? 1 : 0,
     };
 
-    await cfg.store.put(K.hit(host, pathLc, invTs(ts), randomId(6)), hit, {
-      ttl: policy.retentionDays * 86400,
-      // The same row again, so a listing renders without a read per arrival.
-      metadata: hit,
-    });
+    const inv = invTs(ts);
+    const rand = randomId(6);
+    const ttl = policy.retentionDays * 86400;
+
+    // Twice, under two keys that differ only in what they sort by: `hit:`
+    // by link, `arr:` by domain and then time. One link's screen reads the
+    // first; a screen covering every link reads the second, which is the
+    // only way to get the newest arrivals across links without reading
+    // every link's history. The `arr:` row carries the link it belongs to,
+    // because its key no longer says.
+    const wide = { ...hit, h: host, w: pathLc };
+    await Promise.all([
+      // The same row again in the metadata, so a listing renders without a
+      // read per arrival.
+      cfg.store.put(K.hit(host, pathLc, inv, rand), hit, { ttl, metadata: hit }),
+      cfg.store.put(K.arrival(host, inv, rand), wide, { ttl, metadata: wide }),
+    ]);
     return hit;
   } catch {
     /* recording is best effort and must never break a redirect */
@@ -411,6 +423,58 @@ export async function listHits(cfg, host, pathLc, { limit = WINDOW } = {}) {
   return { rows: rows.slice(0, want), done, more: !done || rows.length > want };
 }
 
+/**
+ * The most recent arrivals across every link on the given domains.
+ *
+ * Each domain is its own prefix, so this is one listing per domain merged
+ * on the timestamp rather than a listing per link: an installation with a
+ * thousand links reads the same handful of keys as one with ten. `keep`
+ * decides which rows survive the merge, which is how a screen shows only
+ * the links its reader is allowed to see without the store knowing
+ * anything about permissions.
+ *
+ * `more` means the window ended before the records did. `scanned` is how
+ * many rows were looked at before `keep` had its say, so a screen can say
+ * "of the N most recent on this domain, these are yours" rather than
+ * implying it read everything.
+ */
+export async function listArrivals(cfg, hosts, { limit = WINDOW, keep = null } = {}) {
+  const want = Math.max(1, Math.min(WINDOW, limit));
+  const rows = [];
+  let scanned = 0;
+  let more = false;
+
+  for (const host of hosts) {
+    let cursor;
+    let read = 0;
+    for (let page = 0; page < MAX_PAGES; page++) {
+      const got = await cfg.store.listPage(K.arrivalPrefix(host), { cursor, limit: PAGE_KEYS });
+      for (const key of got.keys) {
+        const row = key.metadata;
+        if (!row || typeof row !== 'object') continue;
+        read++;
+        scanned++;
+        if (!keep || keep(row)) rows.push(row);
+      }
+      cursor = got.cursor;
+      if (got.done || !cursor) break;
+      if (read >= want) {
+        more = true;
+        break;
+      }
+      if (page === MAX_PAGES - 1) more = true;
+    }
+  }
+
+  // One domain comes back in order; several have to be merged, and the
+  // sort is stable enough on the second key for two arrivals in the same
+  // second to keep a fixed order rather than shuffling between loads.
+  if (hosts.length > 1) {
+    rows.sort((a, b) => (b.t || 0) - (a.t || 0) || String(a.h).localeCompare(String(b.h)));
+  }
+  return { rows: rows.slice(0, want), scanned, more: more || rows.length > want };
+}
+
 /* ------------------------------------------------------- facets and filter */
 
 /**
@@ -421,6 +485,15 @@ export async function listHits(cfg, host, pathLc, { limit = WINDOW } = {}) {
  * with nothing for a facet reads as '' and is filtered for with NONE.
  */
 export const FACETS = [
+  // `wide` marks a dimension that only means something on a screen covering
+  // more than one link: on one link's own screen every row would answer the
+  // same, so those two panels are left off there. The filter and the CSV
+  // still know about them, which is what makes a drill-down from the
+  // all-links screen into one link a link rather than a special case.
+  { key: 'link', param: 'k', title: 'Link', blank: 'Not recorded', wide: true,
+    of: (r) => (r.h && r.w ? r.h + '/' + r.w : ''), name: (v) => v },
+  { key: 'domain', param: 'm', title: 'Domain', blank: 'Not recorded', wide: true,
+    of: (r) => r.h || '', name: (v) => v },
   { key: 'country', param: 'c', title: 'Country', blank: 'Unknown',
     of: (r) => r.c || '', name: countryName },
   { key: 'place', param: 'y', title: 'City and region', blank: 'Not recorded',
@@ -669,11 +742,21 @@ const CSV_COLUMNS = [
   { head: 'Crawler or unfurl', of: (r) => (r.x ? 'yes' : 'no') },
 ];
 
-/** The rows as a CSV file. The address column is only there when there is one. */
-export function csvOf(rows, { address = false } = {}) {
-  const columns = address
-    ? CSV_COLUMNS.concat([{ head: 'Visitor', of: (r) => r.i || '' }])
-    : CSV_COLUMNS;
+const CSV_LINK_COLUMNS = [
+  { head: 'Domain', of: (r) => r.h || '' },
+  { head: 'Link', of: (r) => r.w || '' },
+];
+
+/**
+ * The rows as a CSV file.
+ *
+ * The address column is only there when an address is kept, and the two
+ * link columns only when the rows span more than one link - on one link's
+ * own export they would repeat the heading of the page in every row.
+ */
+export function csvOf(rows, { address = false, wide = false } = {}) {
+  let columns = wide ? CSV_LINK_COLUMNS.concat(CSV_COLUMNS) : CSV_COLUMNS;
+  if (address) columns = columns.concat([{ head: 'Visitor', of: (r) => r.i || '' }]);
   const out = [columns.map((c) => csvCell(c.head)).join(',')];
   for (const row of rows) out.push(columns.map((c) => csvCell(c.of(row))).join(','));
   // A trailing newline: the last row is a row, not the end of the file.
@@ -696,7 +779,11 @@ export async function deleteHits(cfg, host, pathLc, { limit = DELETE_LIMIT } = {
   for (;;) {
     const page = await cfg.store.listPage(K.hitPrefix(host, pathLc), { cursor, limit: 1000 });
     for (const key of page.keys) {
-      await cfg.store.delete(key.name);
+      // Both copies go, and the second is named by the first: the two keys
+      // share their `<invTs>:<rand>` tail precisely so that forgetting a
+      // link's arrivals does not leave them legible on the screen that
+      // covers every link.
+      await Promise.all([cfg.store.delete(key.name), cfg.store.delete(twinOf(key.name, host))]);
       deleted++;
       if (deleted >= limit) return { deleted, more: true };
     }
@@ -704,4 +791,18 @@ export async function deleteHits(cfg, host, pathLc, { limit = DELETE_LIMIT } = {
     if (page.done || !cursor) break;
   }
   return { deleted, more: false };
+}
+
+/**
+ * `arr:<host>:<invTs>:<rand>` for a given `hit:<host>:<pathLc>:<invTs>:<rand>`.
+ *
+ * Read off the end rather than by splitting, because a path contains
+ * separators of its own and only the last two fields are fixed. A key that
+ * does not have them is returned unchanged, so a delete of it is a delete
+ * of the row we already have rather than of something else.
+ */
+export function twinOf(hitKey, host) {
+  const parts = String(hitKey).split(':');
+  if (parts.length < 4) return hitKey;
+  return K.arrival(host, parts[parts.length - 2], parts[parts.length - 1]);
 }
