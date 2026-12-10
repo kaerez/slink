@@ -337,7 +337,10 @@ export const JS = `
   // Domain and Directory describe one choice between them, so the second
   // is narrowed to the first. Every option is in the markup for a browser
   // without JavaScript, which is why this prunes rather than fetches; the
-  // submit checks the pair whichever way it arrives.
+  // submit checks the pair whichever way it arrives. Two pages use it: the
+  // create form, where a place belongs to exactly one domain, and the links
+  // filter, where a directory name can exist on several and "All domains"
+  // is a choice.
   var dirPick = document.querySelector('select[data-slink-places]');
   var hostPick = document.getElementById('f_host');
   if (dirPick && hostPick) {
@@ -346,13 +349,22 @@ export const JS = `
       var src = dirPick.options[p];
       every.push({ value: src.value, label: src.textContent, host: src.getAttribute('data-host') });
     }
+    // The domains an option belongs to, space separated. An option naming
+    // none belongs to all of them - that is the filter's "Anywhere" row -
+    // and so does every option while the domain chosen is "all".
+    var fits = function (owners, want) {
+      if (owners === null || want === 'all') return true;
+      var list = owners.split(' ');
+      for (var r = 0; r < list.length; r++) if (list[r] === want) return true;
+      return false;
+    };
     var narrow = function (keep) {
       var want = hostPick.value;
       while (dirPick.options.length) dirPick.remove(0);
       for (var q = 0; q < every.length; q++) {
-        if (every[q].host !== want) continue;
+        if (!fits(every[q].host, want)) continue;
         var made = new Option(every[q].label, every[q].value);
-        made.setAttribute('data-host', every[q].host);
+        if (every[q].host !== null) made.setAttribute('data-host', every[q].host);
         dirPick.add(made);
       }
       if (keep) dirPick.value = keep;

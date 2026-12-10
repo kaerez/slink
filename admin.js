@@ -228,8 +228,15 @@ export function signOutHref(ctx) {
   return ctx.impersonator ? EXIT_HREF : '/logout';
 }
 
-/** Pages where a domain filter means something, so the picker is shown. */
-const FILTERABLE = ['/admin', '/admin/links', '/admin/directories'];
+/**
+ * Pages where a domain filter means something and the page has nowhere of
+ * its own to put it, so the picker sits beside the brand instead.
+ *
+ * The links list is not here: it keeps its own Domain field in the filter
+ * row, next to the Directory field that narrows to it. Two pickers for one
+ * choice is one too many, and the choice belongs beside what it changes.
+ */
+const FILTERABLE = ['/admin', '/admin/directories'];
 
 /**
  * The domain picker that sits beside the brand. It submits to the current

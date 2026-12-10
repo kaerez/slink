@@ -9,6 +9,7 @@
 
 import {
   adminPage,
+  ALL_HOSTS,
   back,
   denied,
   flashFrom,
@@ -557,7 +558,10 @@ async function listPage(ctx) {
   const dupToken = await formToken(ctx, 'link.duplicate');
 
   // The directories the filter can offer, de-duped by path because the same
-  // name can exist on more than one domain.
+  // name can exist on more than one domain and the filter is a path: picking
+  // `eng/` means that directory on whichever domains are in view. Each one
+  // remembers the domains it was found on, so the Domain field beside it can
+  // narrow the list without a round trip.
   //
   // An administrator sees every one. Anybody else sees only the directories
   // they may already create in, which is what the directories screen shows
@@ -577,9 +581,13 @@ async function listPage(ctx) {
         )
           .filter((place) => place.dir)
           .map((place) => place.dir);
-    for (const d of list) seen.set(d.pathLc, d);
+    for (const d of list) {
+      const at = seen.get(d.pathLc) || { dir: d, hosts: [] };
+      if (!at.hosts.includes(host)) at.hosts.push(host);
+      seen.set(d.pathLc, at);
+    }
   }
-  const known = [...seen.values()].sort((a, b) => a.pathLc.localeCompare(b.pathLc));
+  const known = [...seen.values()].sort((a, b) => a.dir.pathLc.localeCompare(b.dir.pathLc));
 
   const where = selected ? esc(selected) : 'every domain';
   const body = `
@@ -608,11 +616,28 @@ ${flashFrom(url)}
       </select>
     </div>
     ${select({
+      name: 'host',
+      label: 'Domain',
+      value: selected || ALL_HOSTS,
+      options: [{ value: ALL_HOSTS, label: 'All domains' }].concat(
+        cfg.knownHosts.map((h) => ({ value: h, label: h }))
+      ),
+    })}
+    ${select({
       name: 'dir',
       label: 'Directory',
       value: dir,
+      // `data-slink-places` pairs this with the Domain field above: choosing
+      // a domain prunes the list to the directories that exist on it. Every
+      // option is in the markup, so a browser without JavaScript still sees
+      // the lot and the server applies both halves of the filter either way.
+      attrs: 'data-slink-places',
       options: [{ value: '', label: 'Anywhere' }].concat(
-        known.map((d) => ({ value: d.pathLc, label: d.path + '/' }))
+        known.map(({ dir: d, hosts }) => ({
+          value: d.pathLc,
+          label: d.path + '/',
+          data: { name: 'host', value: hosts.join(' ') },
+        }))
       ),
     })}
     <div class="actions tight filterdo"><button type="submit" class="secondary">Apply</button></div>
