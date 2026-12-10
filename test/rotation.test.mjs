@@ -63,7 +63,8 @@ section('rotated with no previous secret recorded');
   ok('the editor says the password cannot be read',
      edit.includes('cannot be decrypted with the current AUTH_SECRET'));
   ok('it does not pass for having no password', !edit.includes('leave blank for no password'));
-  ok('the shareable form is withheld', !edit.includes('#ptrap='));
+  ok('the shareable form is withheld',
+     (edit.match(/data-slink-share-url>([^<]*)</) || [])[1] === '');
   ok('and removing it is offered explicitly', edit.includes('name="confirmClear"'));
 
   const tok = Harness.csrfFor(edit, '/admin/links/password');
@@ -87,7 +88,7 @@ section('rotated with the previous secret recorded');
   const edit = await (await admin.req('https://ptra.dev/admin/links/edit?host=ptra.cc&path=rot')).text();
   ok('the password is readable again', edit.includes('value="keepsake"'));
   ok('and nothing is flagged', !edit.includes('cannot be decrypted'));
-  ok('the shareable form is back', edit.includes('#ptrap=keepsake'));
+  ok('the shareable form is back', edit.includes('#p=keepsake'));
 
   const visitor = after({ AUTH_SECRET: NEW, AUTH_SECRET_PREVIOUS: OLD });
   const prompt = await (await visitor.req('https://ptra.cc/rot')).text();

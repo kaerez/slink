@@ -519,20 +519,27 @@ as the five it meant at the time, until the screen is saved once.
 visitor's parameters are merged into the destination and the destination's
 own win: a link pointing at `https://www.google.com/?a=b` sends
 `?qqqq=dddd` on as `?a=b&qqqq=dddd`, while `?a=c` is discarded because the
-link already says what `a` is. Two names are ours and are never forwarded:
-`slink-go`, the continue flag, and `ptrap`, which is what a link password
-travels under in the fragment — a fragment never reaches us, so `?ptrap=`
-is always a mistyped `#`, and passing it on would put the password in the
-destination's logs.
+link already says what `a` is. `slink-go`, the continue flag, is ours and is
+never forwarded. So is `ptrap`, the name a link password used to travel
+under in the fragment: a fragment never reaches us, so `?ptrap=` was always
+a mistyped `#`, and passing it on would put the password in the
+destination's logs. The name it travels under now is `p`, which other
+people's URLs use for their own purposes, so that one is only dropped from
+a link that actually has a password — on an open link `?p=` is forwarded
+like any other parameter.
 
 **A fragment** is never sent to a server at all. The browser keeps it and
 re-attaches it after a redirect, so `example.com/aa#section-3` lands on the
 destination with `#section-3` still on the end, provided the destination
 carries no fragment of its own. An interstitial page in the way — the
 countdown, or the password prompt — ends that: its own navigation starts
-fresh and the fragment stops there. That is also why `#ptrap=` is safe: the
+fresh and the fragment stops there. That is also why `#p=` is safe: the
 page consumes it, clears it from the address bar, and nothing of it reaches
-the destination.
+the destination. It is never written into the password field either — the
+page holds it in a closure, posts it from there and puts the prompt away,
+so it is not in the document for an extension or an onlooker with the
+elements panel open to read back. `#ptrap=` is still read, for links that
+were shared before the name changed.
 
 Redirect codes are 301, 302 (default), 303, 307 and 308. 301 and 308
 responses are cacheable for five minutes; the rest are `no-store`, so a

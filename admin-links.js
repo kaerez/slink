@@ -47,13 +47,7 @@ import {
   whereFrom,
   WINDOW,
 } from './hits.js';
-import {
-  hasPassword,
-  MAX_PASSWORD,
-  readPassword,
-  setPassword,
-  shareableUrl,
-} from './linkpass.js';
+import { hasPassword, MAX_PASSWORD, readPassword, setPassword } from './linkpass.js';
 import {
   DEFAULT_LOGO_SCALE,
   DEFAULT_SIZE,
@@ -109,7 +103,9 @@ import {
   field,
   hidden,
   icon,
+  passwordTip,
   select,
+  sharePanel,
   statusBadges,
   textarea,
 } from './views.js';
@@ -883,9 +879,14 @@ ${qrFloat({ host: chosenHost })}
             label: 'Password (optional)',
             value: values.password || '',
             placeholder: 'leave blank for an open link',
-            attrs: 'autocomplete="off" spellcheck="false" maxlength="' + MAX_PASSWORD + '"',
-            note: 'A visitor types this before the link resolves. You can share it inside the link afterwards; the edit screen shows how.',
-          })
+            attrs:
+              'autocomplete="off" spellcheck="false" data-slink-share-password maxlength="' +
+              MAX_PASSWORD +
+              '"',
+            note: 'A visitor types this before the link resolves.',
+          }) +
+          passwordTip(chosenHost) +
+          sharePanel({ host: chosenHost, pathField: 'path', dirField: 'dir' })
         : ''
     }
 
@@ -1599,13 +1600,18 @@ ${qrFloat({
         : hasPassword(link)
           ? ''
           : 'leave blank for no password',
-      attrs: 'autocomplete="off" spellcheck="false" maxlength="' + MAX_PASSWORD + '"',
+      attrs:
+        'autocomplete="off" spellcheck="false" data-slink-share-password maxlength="' +
+        MAX_PASSWORD +
+        '"',
       note: passwordLost
         ? 'Saving a new one replaces it. To remove it instead, tick the box below.'
         : hasPassword(link)
           ? 'Clear the field and save to remove the password.'
           : 'Setting one also hides this link\'s destinations from anyone who cannot edit it.',
     })}
+    ${passwordTip(host)}
+    ${sharePanel({ host, path: link.path, password: passwordLost ? '' : currentPassword })}
     ${
       passwordLost
         ? checkbox({
@@ -1621,20 +1627,12 @@ ${qrFloat({
   </form>`
       : `<p class="hint">${esc(
           describeCapability(cfg, 'password', { user: ctx.session.user, domain: parentDomain, dir })
-        )}${hasPassword(link) ? ' This link already has one, which still applies.' : ''}</p>`
-  }
-  ${
-    hasPassword(link) && !passwordLost
-      ? `<h3>Sharing it without the prompt</h3>
-  <p class="hint">Adding the password to the end of the link opens it straight away. The part after <code>#</code> never leaves the browser, so it stays out of our logs and out of the referrer sent to the destination, and this page clears it from the address bar as soon as it has used it. Anyone holding this form of the link has the password, so share it exactly as carefully.</p>
-  <p class="target-big">${esc(shareableUrl(host, link.path, currentPassword))}</p>
-  <div class="actions">
-    ${copyButton(shareableUrl(host, link.path, currentPassword), {
-      what: 'the link with its password',
-      label: 'Copy link with password',
-    })}
-  </div>`
-      : ''
+        )}${hasPassword(link) ? ' This link already has one, which still applies.' : ''}</p>${
+          hasPassword(link) && !passwordLost
+            ? passwordTip(host) +
+              sharePanel({ host, path: link.path, password: currentPassword })
+            : ''
+        }`
   }
 </div>
 

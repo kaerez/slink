@@ -198,3 +198,7 @@ section('the log credits the administrator, not the person viewed');
 console.log(`\nimpersonation: ${passed} passed, ${failed} failed`);
 admin.restore();
 export default { passed, failed };
+
+// A suite that cannot fail the run is a suite nobody is reading: the
+// runner reads the exit status and nothing else.
+process.exit(failed ? 1 : 0);

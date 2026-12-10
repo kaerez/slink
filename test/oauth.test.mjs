@@ -510,3 +510,7 @@ section('turning the code off is enforced where the address is known');
 console.log(`\noauth: ${passed} passed, ${failed} failed`);
 root.restore();
 export default { passed, failed };
+
+// A suite that cannot fail the run is a suite nobody is reading: the
+// runner reads the exit status and nothing else.
+process.exit(failed ? 1 : 0);

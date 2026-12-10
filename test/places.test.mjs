@@ -205,7 +205,10 @@ section('a row opens, copies and duplicates');
   ok('the icons are labelled for a screen reader', /aria-label="Duplicate ptra\.cc\//.test(list));
 
   // The directory filter is a list of the directories that exist.
-  ok('the filter offers directories', /name="dir"[\s\S]*?<option value="eng">eng\/<\/option>/.test(list),
+  // Each option also names the domains it was found on, so the Domain
+  // field beside it can narrow the list without another round trip.
+  ok('the filter offers directories',
+     /name="dir"[\s\S]*?<option value="eng"[^>]*>eng\/<\/option>/.test(list),
      (list.match(/<select id="f_dir"[\s\S]*?<\/select>/) || [''])[0].slice(0, 200));
 
   // And names none that this person is not already allowed to create in,
@@ -295,3 +298,7 @@ section('a directory can take anyone who can sign in');
 console.log(`\nplaces: ${passed} passed, ${failed} failed`);
 root.restore();
 export default { passed, failed };
+
+// A suite that cannot fail the run is a suite nobody is reading: the
+// runner reads the exit status and nothing else.
+process.exit(failed ? 1 : 0);

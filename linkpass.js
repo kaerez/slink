@@ -26,30 +26,45 @@ export const MAX_PASSWORD = 128;
 
 /**
  * The fragment that carries a password in a shared link:
- * `https://host/shortcut#ptrap=secret`.
+ * `https://host/shortcut#p=secret`.
  *
  * A fragment is never sent to the server — the worker sees `/shortcut` and
  * nothing more. That is why this is handled in the page rather than here,
  * and it is also the reason to prefer a fragment over a query string: the
  * password never reaches a server log, a Referer header or an upstream
  * proxy. The page reads it, clears it from the address bar before doing
- * anything else, and submits it the way a person typing it would.
+ * anything else, and submits it without it ever entering the page.
  */
 /** The parameter name a link password travels under, in the fragment. */
-export const PASSWORD_PARAM = 'ptrap';
+export const PASSWORD_PARAM = 'p';
 export const HASH_PREFIX = PASSWORD_PARAM + '=';
 
 /**
+ * What that name used to be. Links carrying it are already written down in
+ * chats, in documents and in people's bookmarks, and a fragment the page
+ * stops reading is a prompt the person was told they would not get, so it
+ * is still accepted. Nothing writes it any more.
+ */
+export const LEGACY_PASSWORD_PARAM = 'ptrap';
+export const LEGACY_HASH_PREFIX = LEGACY_PASSWORD_PARAM + '=';
+
+/**
  * Pull the password out of a location fragment, or '' when there is none.
- * Accepts the fragment with or without its leading `#`, and tolerates it
- * sitting among other `&`-separated parts.
+ * Accepts the fragment with or without its leading `#`, tolerates it
+ * sitting among other `&`-separated parts, and reads the old name as well
+ * as the current one.
  */
 export function passwordFromHash(hash) {
   const raw = String(hash || '').replace(/^#/, '');
   if (!raw) return '';
   for (const part of raw.split('&')) {
-    if (!part.startsWith(HASH_PREFIX)) continue;
-    const value = part.slice(HASH_PREFIX.length);
+    const prefix = part.startsWith(HASH_PREFIX)
+      ? HASH_PREFIX
+      : part.startsWith(LEGACY_HASH_PREFIX)
+        ? LEGACY_HASH_PREFIX
+        : '';
+    if (!prefix) continue;
+    const value = part.slice(prefix.length);
     try {
       return decodeURIComponent(value.replace(/\+/g, ' '));
     } catch {

@@ -6,6 +6,7 @@
  */
 
 import { ASSET_PREFIX, ASSET_VERSION } from './assets.js';
+import { HASH_PREFIX, shareableUrl } from './linkpass.js';
 import { harden } from './security.js';
 import { turnstileScriptTag, turnstileWidget } from './turnstile.js';
 import { esc, fmtTime } from './util.js';
@@ -224,6 +225,46 @@ export function copyButton(value, { what = 'link', label = '' } = {}) {
   }</button>`;
 }
 
+/**
+ * The explanation of the `#${HASH_PREFIX}` form, shown under a password field.
+ *
+ * It sits with the field rather than in a corner of the screen because the
+ * moment someone decides what the password is, is the moment they want to
+ * know how to hand it over.
+ */
+export function passwordTip(host = '') {
+  const example = (host || 'example.com') + '/deck#' + HASH_PREFIX + 'secret';
+  return `<p class="hint">Put <code>#${esc(HASH_PREFIX)}</code> and the password on the end of the
+link and the prompt never appears: <code>${esc(example)}</code>. The part after
+<code>#</code> never leaves the browser, so it stays out of our logs and out of the referrer sent
+to the destination, and the page clears it from the address bar as soon as it has used it. Anyone
+holding that form of the link has the password, so share it exactly as carefully.</p>`;
+}
+
+/**
+ * The link to share with the password in it, live.
+ *
+ * With `host` and `path` it is written out here and is right with script
+ * off. With `pathField` and `dirField` it is instead assembled in the
+ * browser from the fields named, which is what the create screen needs:
+ * nothing is saved yet and all three parts are still being typed.
+ */
+export function sharePanel({ host = '', path = '', password = '', pathField = '', dirField = '' } = {}) {
+  const url = password && host && path ? shareableUrl(host, path, password) : '';
+  return `<div class="sharepw" data-slink-share${host ? ` data-host="${esc(host)}"` : ''}${
+    path ? ` data-path="${esc(path)}"` : ''
+  }${pathField ? ` data-path-field="${esc(pathField)}"` : ''}${
+    dirField ? ` data-dir-field="${esc(dirField)}"` : ''
+  }${url ? '' : ' hidden'}>
+  <p class="note">Share it as this and nobody is asked for the password:</p>
+  <p class="target-big" data-slink-share-url>${esc(url)}</p>
+  <div class="actions">${copyButton(url, {
+    what: 'the link with its password',
+    label: 'Copy link with password',
+  })}</div>
+</div>`;
+}
+
 /** Status pill for a link or directory row. */
 export function statusBadges(rec) {
   const out = [];
@@ -430,14 +471,15 @@ ${alert('error', error)}
   <p class="sub">Enter the password for <code>${esc(host)}/${esc(path)}</code>.</p>
   <form method="post" action="/${esc(path)}" data-no-busy autocomplete="off" data-slink-unlock>
     ${csrfField(csrf)}${hidden('slink-unlock', '1')}${next ? hidden('next', next) : ''}
-    <div class="field">
+    <div class="field" data-slink-unlock-field>
       <label for="f_linkpw">Password</label>
       <input id="f_linkpw" name="password" type="password" required autofocus
         autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"
         data-lpignore="true" data-1p-ignore data-bwignore maxlength="128">
     </div>
     ${turnstileWidget(cfg.turnstileSiteKey, 'unlock')}
-    <div class="actions"><button type="submit">Open the link</button></div>
+    <p class="hint" data-slink-unlock-msg role="status"></p>
+    <div class="actions" data-slink-unlock-go><button type="submit">Open the link</button></div>
   </form>
 </div>`;
   return layout({
