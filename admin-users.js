@@ -510,7 +510,7 @@ ${flashFrom(url)}${alert('error', error)}
         'again — the countdown page puts the destination in a link the ' +
         'visitor clicks, so javascript: there runs on this domain.',
     })}
-    ${checkbox({ name: 'countClicks', label: 'Count hits on each link', checked: s.countClicks !== false, note: '(approximate)' })}
+    ${checkbox({ name: 'countClicks', label: 'Count hits on each link', checked: s.countClicks !== false })}
 
     <h3>A record of each arrival</h3>
     <p class="hint">The count above says how many; this says when, roughly where from, how they got there and what they were using, which is what the Statistics tab and the screen on each link read and narrow by. It is off until you turn it on. Each arrival is written twice, once under its link and once under its domain, which is what lets a screen cover every link without reading each link's history in turn; both copies carry the same retention and go together.</p>

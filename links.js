@@ -8,13 +8,22 @@
  * finds them.
  */
 
+import {
+  bumpCounter,
+  clearCounter,
+  CLICK_HISTORY_DAYS,
+  clickDay,
+  counterFor,
+  countOne,
+  readCounter,
+} from './counter.js';
 import { deleteHits } from './hits.js';
 import { K } from './kv.js';
 import { mergeNames } from './pending.js';
 import { REDIRECT_STATUSES } from './domains.js';
 import { emptyPreview } from './preview.js';
 import { emptyRouting } from './targets.js';
-import { isSafeKey, now } from './util.js';
+import { now } from './util.js';
 
 export const MAX_DELAY_SECONDS = 60;
 
@@ -94,6 +103,16 @@ export async function putLink(cfg, link, { previousOwnerId } = {}) {
 export async function deleteLink(cfg, link) {
   await cfg.store.delete(K.link(link.host, link.pathLc));
   if (link.ownerId) await cfg.store.delete(K.owner(link.ownerId, link.host, link.pathLc));
+  // The counter's object goes first. It owns the key, and a snapshot
+  // still pending would be written back over the delete a second later.
+  const counter = counterFor(cfg, link.host, link.pathLc);
+  if (counter) {
+    try {
+      await clearCounter(counter);
+    } catch {
+      /* the key is deleted below either way */
+    }
+  }
   await cfg.store.delete(K.clicks(link.host, link.pathLc));
   // The arrivals go with it: a shortcut that no longer exists has no reason
   // to leave a record of who followed it behind. One bounded pass - whatever
@@ -199,70 +218,60 @@ export function clampDelay(value, fallback = 0) {
 }
 
 /**
- * Approximate click counting. KV allows roughly one write per second per key,
- * so concurrent hits on a hot link undercount; the figure is a usage signal,
- * not an analytics source of truth. Failures are swallowed on purpose: a
- * counter must never break a redirect.
- */
-/** Days of per-day history kept alongside the running total. */
-export const CLICK_HISTORY_DAYS = 90;
-
-/** The UTC day a timestamp falls in, as YYYY-MM-DD. */
-export function clickDay(at = now()) {
-  return new Date(at * 1000).toISOString().slice(0, 10);
-}
-
-/**
- * Count one arrival.
+ * Click counting.
  *
- * History lives in the same record as the total, so a hit still costs one
- * read and one write; KV tolerates about one write per second per key and
- * splitting the buckets into their own keys would not change that.
+ * The arithmetic lives in counter.js, which runs it inside a Durable
+ * Object: one object per link, reached one request at a time, so arrivals
+ * landing in the same moment are all counted instead of overwriting one
+ * another. The object mirrors its record into the same KV key this used to
+ * write, which is what keeps the screens that read many counters at once
+ * as cheap as they were.
  *
- * This is a read-modify-write on one key, and KV has no compare-and-set,
- * so simultaneous arrivals overwrite each other: twenty at once were
- * measured to record one. The number is therefore a floor, not a count,
- * and the screens say so. Counting every hit needs a primitive that can
- * increment - a Durable Object, or Analytics Engine - which is a
- * deployment change rather than a code one. Nothing else depends on this
- * figure, so it is left as the cheap approximation it is.
+ * Failures are swallowed on purpose: a counter must never break a redirect.
  */
 export async function bumpClicks(cfg, host, pathLc) {
   try {
+    const counter = counterFor(cfg, host, pathLc);
+    if (counter) {
+      await bumpCounter(counter);
+      return;
+    }
+    // No binding configured. This is the read-modify-write the object
+    // replaced, kept so that such a deployment still counts - and still
+    // undercounts, since KV has no compare-and-set.
     const key = K.clicks(host, pathLc);
     const cur = (await cfg.store.get(key, { fresh: false })) || { n: 0 };
-    const at = now();
-    const today = clickDay(at);
-    const days = { ...(cur.days || {}) };
-    days[today] = (days[today] || 0) + 1;
-    await cfg.store.put(key, { n: (cur.n || 0) + 1, at, days: pruneDays(days, today) });
+    await cfg.store.put(key, countOne(cur, now()));
   } catch {
     /* counting is best effort */
   }
 }
 
-/** Keep the window bounded so the record cannot grow without limit. */
-function pruneDays(days, today) {
-  const keys = Object.keys(days).sort();
-  if (keys.length <= CLICK_HISTORY_DAYS) return days;
-  const out = {};
-  for (const k of keys.slice(-CLICK_HISTORY_DAYS)) if (isSafeKey(k)) out[k] = days[k];
-  if (!(today in out)) out[today] = days[today] || 0;
-  return out;
+/**
+ * One link's record. A single link is a single object, so this asks it for
+ * the figure as it stands rather than reading the snapshot, which can be a
+ * second behind. The snapshot is the fallback, and is what the screens
+ * covering many links read instead.
+ */
+async function clickRecord(cfg, host, pathLc) {
+  const counter = counterFor(cfg, host, pathLc);
+  if (counter) {
+    try {
+      return await readCounter(counter);
+    } catch {
+      /* fall through to the snapshot rather than show nothing */
+    }
+  }
+  return (await cfg.store.get(K.clicks(host, pathLc), { fresh: false })) || {};
 }
 
 export async function readClicks(cfg, host, pathLc) {
-  const rec = await cfg.store.get(K.clicks(host, pathLc), { fresh: false });
+  const rec = await clickRecord(cfg, host, pathLc);
   return rec && rec.n ? rec.n : 0;
 }
 
-/**
- * The running total plus one entry per day for the last `days` days, oldest
- * first and including the days with no hits, so a chart has a flat baseline
- * rather than gaps.
- */
 export async function readClickHistory(cfg, host, pathLc, { days = 30 } = {}) {
-  const rec = (await cfg.store.get(K.clicks(host, pathLc), { fresh: false })) || {};
+  const rec = await clickRecord(cfg, host, pathLc);
   const stored = rec.days || {};
   const span = Math.max(1, Math.min(days, CLICK_HISTORY_DAYS));
   const out = [];

@@ -15,9 +15,9 @@
 # sends `keep_bindings = ["secret_text", "secret_key"]`, including for
 # secrets absent from this file.
 #
-# Not covered by keep_vars: the KV and send_email bindings and the routes at
-# the bottom are always replaced from this file, so a binding or a route
-# added in the dashboard is removed on the next deploy.
+# Not covered by keep_vars: the KV, durable_objects and send_email bindings
+# and the routes at the bottom are always replaced from this file, so a
+# binding or a route added in the dashboard is removed on the next deploy.
 #
 # keep_vars is a top-level field. It does not apply inside an [env.*] block.
 #
@@ -60,6 +60,24 @@ workers_dev = false
 binding = "KV"
 id = "52cdb2d7b898428ebc4ad570f7b5b32c"        # namespace "slink"
 preview_id = "a48d27dc6ebd46c3bdc05788b9aff976" # namespace "slink-dev"
+
+# Exact click counting. KV has no compare-and-set, so a counter kept there
+# loses arrivals that land in the same moment. A Durable Object is reached
+# one request at a time, so it cannot: one object per link, named after the
+# `cnt:` key it owns. It mirrors its record into that key on a one-second
+# alarm, which is what keeps the statistics tab reading every link's counter
+# in a single batched KV call rather than asking hundreds of objects.
+#
+# SQLite-backed, which is the storage every plan including the free one
+# offers. The migration below is what creates the class; it is applied once
+# and must not be renumbered or removed afterwards.
+[[durable_objects.bindings]]
+name = "COUNTERS"
+class_name = "ClickCounter"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["ClickCounter"]
 
 # Outbound sign-in codes. Email Sending must be enabled for the sending
 # domain in Cloudflare Email Service, and MAIL_FROM must be on that domain.

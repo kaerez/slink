@@ -32,6 +32,7 @@ const suites = [
   'test/places.test.mjs',
   'test/linkfilter.test.mjs',
   'test/unlockfrag.test.mjs',
+  'test/counter.test.mjs',
   'test/hits.test.mjs',
   'test/statstab.test.mjs',
   'test/lag.test.mjs',

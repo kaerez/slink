@@ -1503,10 +1503,9 @@ ${qrFloat({
     qr: qrChoice(link, url),
   })}
 <h1>${esc(host)}/${esc(link.path)}</h1>
-<p class="sub">${statusBadges(link) || 'Active'} &middot; created ${esc(fmtTime(link.createdAt))} &middot;
-<span title="Simultaneous arrivals can overwrite one another, so this is a floor rather than an exact count.">${esc(
+<p class="sub">${statusBadges(link) || 'Active'} &middot; created ${esc(fmtTime(link.createdAt))} &middot; ${esc(
     clicks
-  )} hit${clicks === 1 ? '' : 's'} or more</span></p>
+  )} hit${clicks === 1 ? '' : 's'}</p>
 
 <div class="card">
   <h2>Where it lives</h2>
@@ -1660,9 +1659,8 @@ ${qrCard(host, link, url, { uploadToken: qrLogoToken, appName: cfg.appName })}
   <h2>Hits</h2>
   ${
     history.lastAt
-      ? `<p class="hint">${esc(clicks)} or more, last one ${esc(fmtTime(history.lastAt))}.</p>
-  ${clickChart(history.series)}
-  <p class="note">Counted approximately: arrivals at the same moment can overwrite one another. Counting can be turned off in Settings.</p>`
+      ? `<p class="hint">${esc(clicks)} so far, the last one ${esc(fmtTime(history.lastAt))}.</p>
+  ${clickChart(history.series)}`
       : '<p class="hint">Nobody has followed this link yet.</p>'
   }
   <div class="actions"><a class="btn secondary" href="${esc(
@@ -2325,7 +2323,7 @@ ${flashFrom(url)}
 
 <div class="card">
   <h2>How often it is followed</h2>
-  <p class="hint">${esc(history.total)} or more in total${
+  <p class="hint">${esc(history.total)} in total${
     history.lastAt ? ', last one ' + esc(fmtTime(history.lastAt)) : ''
   }.</p>
   ${clickChart(history.series)}

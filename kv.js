@@ -15,7 +15,7 @@
  *   ses:<sidHash>                      session (TTL)
  *   uss:<userId>:<sidHash>             per-user session index, for sign-out-everywhere
  *   otp:<loginId>                      OTP challenge (TTL)
- *   cnt:<host>:<pathLc>                approximate click counter
+ *   cnt:<host>:<pathLc>                click counter (its object's snapshot)
  *   hit:<host>:<pathLc>:<invTs>:<r>    one arrival (TTL, newest first)
  *   arr:<host>:<invTs>:<r>             the same arrival, by domain (TTL)
  *   rl:<bucket>                        rate limit counter (TTL)

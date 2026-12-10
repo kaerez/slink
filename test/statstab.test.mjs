@@ -4,9 +4,10 @@
  * Three things are being checked, and the third is the one that matters
  * most. The screen has to answer the questions a short-link service is
  * asked - which links are working, who followed them, from where, through
- * what. It has to say which of its numbers are counters (a floor) and which
- * are arrival records (a bounded window), because they are not the same
- * kind of fact. And it must never show one person another person's
+ * what. It has to say which of its numbers are counters (every arrival
+ * since the link was made) and which are arrival records (a bounded
+ * window), because they are not the same kind of fact. And it must never
+ * show one person another person's
  * arrivals: the window is read per domain and narrowed by permission
  * afterwards, which is exactly the sort of filtering that is easy to get
  * right once and lose later.
@@ -178,8 +179,8 @@ section('the tab is there, and says what it can say');
   ok('it stands on its own', page.includes('<h1>Statistics</h1>'), 'no heading');
   ok('the counters are there before anything is recorded',
      page.includes('How often they are followed'));
-  ok('and a counter still reads as a floor rather than an exact figure',
-     page.includes('or more in total'));
+  ok('and a counter reads as the exact figure it now is',
+     page.includes('in total across') && !page.includes('or more'), 'still hedging');
   ok('arrival records are off, and it says so rather than showing nothing',
      page.includes('switched off'), 'no explanation');
   ok('so there is no table to read', !page.includes('<h2>Arrivals</h2>'));

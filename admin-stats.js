@@ -56,7 +56,8 @@ import {
   tableActions,
   timePanels,
 } from './statsview.js';
-import { CLICK_HISTORY_DAYS, clickDay, listLinks, listOwnedLinks } from './links.js';
+import { CLICK_HISTORY_DAYS, clickDay } from './counter.js';
+import { listLinks, listOwnedLinks } from './links.js';
 import { directoryAuthority } from './permissions.js';
 import { K } from './kv.js';
 import { harden } from './security.js';
@@ -144,6 +145,11 @@ export async function linksInScope(ctx, { scope, authority, hosts = [], dir }) {
  * already pays to show a page. The per-day buckets live inside each
  * counter record, so the whole ninety-day history comes back with the
  * totals rather than costing anything extra.
+ *
+ * These are the snapshots each link's counter writes, not the counters
+ * themselves: asking several hundred Durable Objects in turn would spend
+ * the request's whole subrequest budget to make a figure at most a second
+ * fresher. A link's own screen, which has one object to ask, does ask it.
  */
 export async function clickTotals(cfg, links, { days = 30 } = {}) {
   if (!links.length) return { total: 0, series: [], top: [], lastAt: 0, counted: 0 };
@@ -390,7 +396,7 @@ export async function statsOverview(ctx) {
 
   const leaderboard = `<div class="card">
   <h2>How often they are followed</h2>
-  <p class="hint">${esc(counts.total)} or more in total across ${esc(links.length)} link${
+  <p class="hint">${esc(counts.total)} in total across ${esc(links.length)} link${
     links.length === 1 ? '' : 's'
   } — ${esc(scopeName)}${esc(onDomains)}.${
     truncated
@@ -398,7 +404,7 @@ export async function statsOverview(ctx) {
       : ''
   }</p>
   ${statRow([
-    { n: counts.total, label: 'Clicks or more', note: 'since each link was made' },
+    { n: counts.total, label: 'Clicks', note: 'since each link was made' },
     { n: links.length, label: 'Links in view' },
     { n: counts.top.length, label: 'Links with a click', note: links.length - counts.top.length + ' with none' },
     counts.top.length ? { n: counts.top[0].n, label: 'Busiest link', note: counts.top[0].pathLc } : null,
