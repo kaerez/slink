@@ -37,6 +37,17 @@ import { resolveDomain } from './domains.js';
 import { capabilityAllowed, describeCapability } from './capabilities.js';
 import { createEverywhere, moveLink } from './linkmove.js';
 import {
+  DEVICE_LABELS,
+  deleteHits,
+  hitPolicy,
+  listHits,
+  slotLabel,
+  summarize,
+  TABLE_ROWS,
+  whereFrom,
+  WINDOW,
+} from './hits.js';
+import {
   hasPassword,
   MAX_PASSWORD,
   readPassword,
@@ -90,6 +101,7 @@ import { normalizeEmail } from './paths.js';
 import { esc, fmtTime } from './util.js';
 import {
   alert,
+  barList,
   checkbox,
   clickChart,
   copyButton,
@@ -1637,6 +1649,9 @@ ${qrCard(host, link, url, { uploadToken: qrLogoToken, appName: cfg.appName })}
   <p class="note">Counted approximately: arrivals at the same moment can overwrite one another. Counting can be turned off in Settings.</p>`
       : '<p class="hint">Nobody has followed this link yet.</p>'
   }
+  <div class="actions"><a class="btn secondary" href="${esc(
+    statsHref(host, pathLc)
+  )}">Arrivals in detail</a></div>
 </div>
 
 <div class="card">
@@ -2191,6 +2206,217 @@ async function duplicateSubmit(ctx) {
 
 /* --------------------------------------------------------------- router */
 
+/* ----------------------------------------------------------- statistics */
+
+/** The spans of history the chart offers, within what the counter keeps. */
+const STAT_DAYS = [7, 30, 90];
+
+function statsHref(host, pathLc, days) {
+  return (
+    '/admin/links/stats?host=' +
+    encodeURIComponent(host) +
+    '&path=' +
+    encodeURIComponent(pathLc) +
+    (days ? '&days=' + days : '')
+  );
+}
+
+/** The link a statistics request names, with the permission already settled. */
+async function statsSubject(ctx) {
+  const { cfg, url } = ctx;
+  const host = url.searchParams.get('host') || ctx.host;
+  const pathLc = String(url.searchParams.get('path') || '').toLowerCase();
+  const link = await getLink(cfg, host, pathLc);
+  if (!link) return { ok: false, response: back('/admin/links', 'notfound') };
+
+  // Reading the arrivals is the same permission as changing the link. A
+  // record of who followed it says a great deal more than the listing does,
+  // so it goes to the people who hold the link rather than to everyone who
+  // can see that it exists.
+  const permit = await canManageLink(cfg, { user: ctx.session.user, link, host });
+  if (!permit.allowed) return { ok: false, response: denied(ctx, permit.reason) };
+  return { ok: true, host, pathLc, link };
+}
+
+/** One breakdown, with its heading. */
+function panel(title, entries, total, empty) {
+  return `<div><h3>${esc(title)}</h3>${barList(entries, { total, empty })}</div>`;
+}
+
+async function statsPage(ctx) {
+  const { cfg, url } = ctx;
+  const found = await statsSubject(ctx);
+  if (!found.ok) return found.response;
+  const { host, pathLc, link } = found;
+
+  const asked = Number.parseInt(url.searchParams.get('days'), 10);
+  const days = STAT_DAYS.includes(asked) ? asked : 30;
+  const history = await readClickHistory(cfg, host, pathLc, { days });
+
+  const policy = hitPolicy(cfg);
+  const log = policy.enabled ? await listHits(cfg, host, pathLc) : { rows: [], more: false };
+  const rows = log.rows;
+  const sum = summarize(rows);
+  const clearToken = await formToken(ctx, 'link.hits.clear');
+  const shortUrl = 'https://' + host + '/' + link.path;
+  const showIp = policy.ip !== 'none';
+
+  const table = rows
+    .slice(0, TABLE_ROWS)
+    .map(
+      (r) => `<tr>
+      <td class="num">${esc(fmtTime(r.t))}</td>
+      <td>${esc(whereFrom(r) || '—')}${
+        r.x ? ' <span class="badge ro">bot</span>' : ''
+      }</td>
+      <td>${esc(r.n || '—')}</td>
+      <td>${esc([DEVICE_LABELS[r.d] || r.d, r.b].filter(Boolean).join(' · ') || '—')}</td>
+      <td>${esc(r.f || 'direct')}</td>
+      <td>${esc(slotLabel(r.s))}</td>
+      ${showIp ? `<td class="num">${esc(r.i || '—')}</td>` : ''}
+    </tr>`
+    )
+    .join('');
+
+  // What the screen is actually describing, said once rather than implied.
+  const windowNote = log.more
+    ? `The most recent ${WINDOW} arrivals still on record.`
+    : rows.length
+      ? `Every arrival still on record: ${rows.length}, kept for ${policy.retentionDays} day${
+          policy.retentionDays === 1 ? '' : 's'
+        }.`
+      : '';
+
+  const body = `
+${flashFrom(url)}
+<h1>${esc(link.path)}</h1>
+<p class="sub"><a href="${esc(shortUrl)}" target="_blank" rel="noopener noreferrer">${esc(
+    host
+  )}/${esc(link.path)}${icon('external', { cls: 'ic-out' })}</a> &middot; <a href="${esc(
+    linkEditHref(host, pathLc)
+  )}">Edit this link</a></p>
+
+<div class="card">
+  <h2>Over time</h2>
+  <p class="hint">${esc(history.total)} or more in total${
+    history.lastAt ? ', last one ' + esc(fmtTime(history.lastAt)) : ''
+  }. Arrivals at the same moment can overwrite one another in the counter, so the total is a floor rather than an exact figure.</p>
+  ${clickChart(history.series)}
+  <div class="actions tight">${STAT_DAYS.map((n) =>
+    n === days
+      ? `<span class="btn secondary small current" aria-current="page">${esc(n)} days</span>`
+      : `<a class="btn secondary small" href="${esc(statsHref(host, pathLc, n))}">${esc(n)} days</a>`
+  ).join('')}</div>
+</div>
+
+${
+  !policy.enabled
+    ? `<div class="card">
+  <h2>Each arrival</h2>
+  <p class="hint">Records of individual arrivals are switched off, so the count above is all there is. Turning them on starts recording when somebody followed this link, roughly where from, and what they were using.${
+    ctx.isAdmin ? ' It is a setting for the whole installation.' : ''
+  }</p>
+  ${
+    ctx.isAdmin
+      ? '<div class="actions"><a class="btn secondary" href="/admin/settings">Open settings</a></div>'
+      : '<p class="note">An administrator can turn it on in Settings.</p>'
+  }
+</div>`
+    : !rows.length
+      ? `<div class="card">
+  <h2>Each arrival</h2>
+  <p class="hint">Nothing recorded yet. Records started when the setting was turned on and are kept for ${esc(
+    policy.retentionDays
+  )} day${policy.retentionDays === 1 ? '' : 's'}, so a link followed before then, or longer ago than that, has nothing here.</p>
+</div>`
+      : `<div class="card">
+  <h2>Where they came from</h2>
+  <p class="hint">${esc(windowNote)}${
+          sum.bots
+            ? ` ${esc(sum.bots)} of them look like a crawler or a chat client unfurling the link rather than a person.`
+            : ''
+        }</p>
+  <div class="panels">
+    ${panel('Country', sum.countries, sum.total, 'No country recorded.')}
+    ${panel('Place', sum.places, sum.total, 'No finer location is available on this plan.')}
+    ${panel('Referring site', sum.referrers, sum.total, 'Not recorded.')}
+    ${panel('Network', sum.networks, sum.total, 'No network recorded.')}
+  </div>
+</div>
+
+<div class="card">
+  <h2>What they used</h2>
+  <div class="panels">
+    ${panel('Device', sum.devices, sum.total, 'Not recorded.')}
+    ${panel('Browser', sum.browsers, sum.total, 'Not recorded.')}
+    ${panel('Destination served', sum.slots, sum.total, 'Nothing recorded.')}
+  </div>
+</div>
+
+<div class="card">
+  <h2>Recent arrivals</h2>
+  <p class="hint">Newest first${
+          rows.length > TABLE_ROWS ? `, the latest ${TABLE_ROWS} of ${rows.length}` : ''
+        }. Times are UTC.${
+          showIp
+            ? ' Addresses are recorded ' +
+              (policy.ip === 'masked'
+                ? 'with the last part removed.'
+                : policy.ip === 'hashed'
+                  ? 'as a one-way pseudonym: the same visitor reads the same twice, and the address itself is not stored.'
+                  : 'in full.')
+            : ''
+        }</p>
+  <div class="tablewrap"><table class="cards-sm"><thead><tr>
+    <th>When</th><th>Where</th><th>Network</th><th>Device</th><th>Came from</th><th>Destination</th>
+    ${showIp ? '<th>Address</th>' : ''}
+  </tr></thead><tbody>${table}</tbody></table></div>
+</div>
+
+<div class="card">
+  <h2>Delete these records</h2>
+  <p class="hint">Removes the arrivals recorded for this link and leaves the counter alone. They also go on their own when the retention period runs out, and when the link itself is deleted.</p>
+  <form method="post" action="/admin/links/stats/clear" data-confirm="Delete the arrival records for ${esc(
+    host
+  )}/${esc(link.path)}?">
+    ${csrfField(clearToken)}${hidden('host', host)}${hidden('path', pathLc)}
+    <div class="actions"><button type="submit" class="danger">Delete the records</button></div>
+  </form>
+</div>`
+}`;
+
+  return adminPage(ctx, { title: link.path + ' - arrivals', nav: 'links', body });
+}
+
+/** Remove the arrival records for one link, on request. */
+async function statsClear(ctx) {
+  const body = await readForm(ctx.request);
+  if (!body) return back('/admin/links', 'csrf');
+  const guard = await checkCsrf(ctx, 'link.hits.clear', body);
+  if (!guard.ok) return back('/admin/links', 'csrf');
+
+  const { cfg } = ctx;
+  const host = String(body.get('host') || ctx.host);
+  const pathLc = String(body.get('path') || '').toLowerCase();
+  const link = await getLink(cfg, host, pathLc);
+  if (!link) return back('/admin/links', 'notfound');
+  const permit = await canManageLink(cfg, { user: ctx.session.user, link, host });
+  if (!permit.allowed) return back('/admin/links', 'denied');
+
+  const gone = await deleteHits(cfg, host, pathLc);
+  ctx.waitUntil(
+    audit(cfg, {
+      event: EVENTS.linkHitsCleared,
+      actor: ctx.session.user,
+      host,
+      ip: ctx.ip,
+      object: pathLc,
+      detail: { deleted: gone.deleted, more: gone.more },
+    })
+  );
+  return back(statsHref(host, pathLc), gone.more ? 'hits.cleared.partial' : 'hits.cleared');
+}
+
 export async function adminLinks(ctx, path) {
   const method = ctx.request.method;
   if (path === '/admin/links') return listPage(ctx);
@@ -2200,6 +2426,8 @@ export async function adminLinks(ctx, path) {
   if (path === '/admin/links/transfer' && method === 'POST') return transferSubmit(ctx);
   if (path === '/admin/links/duplicate' && method === 'POST') return duplicateSubmit(ctx);
   if (path === '/admin/links/qr') return qrSvg(ctx);
+  if (path === '/admin/links/stats') return statsPage(ctx);
+  if (path === '/admin/links/stats/clear' && method === 'POST') return statsClear(ctx);
   if (path === '/admin/links/password' && method === 'POST') return passwordSubmit(ctx);
   if (path === '/admin/links/qrlogo' && method === 'POST') return qrLogoSubmit(ctx);
   if (path === '/admin/links/move' && method === 'POST') return moveSubmit(ctx);

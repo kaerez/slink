@@ -31,6 +31,7 @@ const suites = [
   'test/qrpanel.test.mjs',
   'test/places.test.mjs',
   'test/linkfilter.test.mjs',
+  'test/hits.test.mjs',
   'test/lag.test.mjs',
 ];
 

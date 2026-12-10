@@ -20,6 +20,7 @@ export const EVENTS = {
   linkUpdated: 'link.updated',
   linkDeleted: 'link.deleted',
   linkTransferred: 'link.transferred',
+  linkHitsCleared: 'link.hits.cleared',
   dirCreated: 'dir.created',
   dirUpdated: 'dir.updated',
   dirDeleted: 'dir.deleted',

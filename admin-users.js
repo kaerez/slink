@@ -12,6 +12,7 @@ import { saveSettings } from './config.js';
 import { listUserGrants } from './directories.js';
 import { resolveDomain } from './domains.js';
 import { clientIp } from './geo.js';
+import { hitPolicy, IP_LABELS, IP_MODES, MAX_RETENTION_DAYS } from './hits.js';
 import { ANY_HOST, EXEMPTIBLE, normalizeExempt } from './interstitial.js';
 import { PROVIDERS } from './mailer.js';
 import {
@@ -409,6 +410,7 @@ async function settingsPage(ctx, { error } = {}) {
   const token = await formToken(ctx, 'settings.update');
   const geo = s.geo || {};
   const limits = s.rateLimits || {};
+  const hits = hitPolicy(cfg);
   const oauth = oauthSettings(cfg);
   // Until this screen has been saved once the switches still live on the hub
   // domain's record, so that is what the boxes have to show: opening the
@@ -509,6 +511,44 @@ ${flashFrom(url)}${alert('error', error)}
         'visitor clicks, so javascript: there runs on this domain.',
     })}
     ${checkbox({ name: 'countClicks', label: 'Count hits on each link', checked: s.countClicks !== false, note: '(approximate)' })}
+
+    <h3>A record of each arrival</h3>
+    <p class="hint">The count above says how many; this says when, roughly where from, and what the visitor was using, which is what the statistics screen on a link reads. It is off until you turn it on.</p>
+    <p class="hint">A network address and a city identify a person in the sense data protection law means, so treat the choices below as a decision about purpose, notice and retention rather than a display option. Whether this installation may keep any of it, on what basis and for how long, is for whoever is accountable for it to settle; what is set here is only kept to. Nothing records the raw user agent or the page a visitor came from: the browser and the referring site are derived and the originals are dropped. Each record is written with its retention as its lifetime, so shortening the period below does not shorten what is already stored &mdash; a link's own screen can delete its records, and deleting a link deletes them with it.</p>
+    ${checkbox({
+      name: 'hitLogEnabled',
+      label: 'Keep a record of each arrival',
+      checked: !!hits.enabled,
+    })}
+    <div class="row">
+      ${field({
+        name: 'hitRetentionDays',
+        label: 'Keep them for (days)',
+        type: 'number',
+        value: hits.retentionDays,
+        attrs: `min="1" max="${MAX_RETENTION_DAYS}"`,
+      })}
+      ${select({
+        name: 'hitIp',
+        label: "The visitor's address",
+        value: hits.ip,
+        options: IP_MODES.map((mode) => ({ value: mode, label: IP_LABELS[mode] })),
+        note: 'A pseudonym tells two visits apart without keeping the address itself.',
+      })}
+    </div>
+    ${checkbox({
+      name: 'hitReferrer',
+      label: 'Record the site a visitor came from',
+      checked: hits.referrer,
+      note: '(the host only, never the page)',
+    })}
+    ${checkbox({
+      name: 'hitClient',
+      label: 'Record the device, browser and city',
+      checked: hits.client,
+      note: '(derived; the user agent itself is not stored)',
+    })}
+
     ${field({
       name: 'auditRetentionDays',
       label: 'Audit retention (days)',
@@ -659,6 +699,7 @@ async function settingsSubmit(ctx) {
     emailField: body.get('oauthEmailField'),
   });
   const s = ctx.cfg.settings;
+  const hitsNow = hitPolicy(ctx.cfg);
 
   let replyTo = '';
   const rawReply = String(body.get('mailReplyTo') || '').trim();
@@ -684,6 +725,13 @@ async function settingsSubmit(ctx) {
     ignoreEmailDot: body.get('ignoreEmailDot') === '1',
     ignoreEmailPlus: body.get('ignoreEmailPlus') === '1',
     countClicks: body.get('countClicks') === '1',
+    hitLog: {
+      enabled: body.get('hitLogEnabled') === '1',
+      retentionDays: num('hitRetentionDays', hitsNow.retentionDays, 1, MAX_RETENTION_DAYS),
+      ip: IP_MODES.includes(String(body.get('hitIp'))) ? String(body.get('hitIp')) : 'none',
+      referrer: body.get('hitReferrer') === '1',
+      client: body.get('hitClient') === '1',
+    },
     auditRetentionDays: num('auditRetentionDays', s.auditRetentionDays, 1, 3650),
     disabledMethods: normalizeDisabledMethods([
       body.get('disableOtp') === '1' ? 'otp' : '',

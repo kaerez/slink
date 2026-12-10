@@ -20,6 +20,12 @@ export function clientGeo(request) {
     colo: cf.colo || null,
     asn: cf.asn || null,
     asOrganization: cf.asOrganization || null,
+    // Finer than the country and not always present: Cloudflare fills these
+    // in on some plans and leaves them out on others. Nothing decides
+    // anything on them; they are here so the one place that knows what
+    // `request.cf` carries is this one. See hits.js.
+    city: cf.city || null,
+    region: cf.region || null,
   };
 }
 

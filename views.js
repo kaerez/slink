@@ -270,6 +270,31 @@ export function clickChart(series, { height = 56 } = {}) {
 </div>`;
 }
 
+/**
+ * A breakdown as labelled bars: the top few of something, biggest first.
+ *
+ * The bar is an SVG rect scaled by its viewBox rather than a width in a
+ * style attribute, which keeps every page this app serves free of inline
+ * styles - the same reason the daily chart is drawn the way it is.
+ */
+export function barList(entries, { total = 0, empty = 'Nothing recorded.' } = {}) {
+  if (!entries || !entries.length) return `<p class="note">${esc(empty)}</p>`;
+  const peak = entries.reduce((m, e) => Math.max(m, e.n), 0) || 1;
+  const rows = entries
+    .map((e) => {
+      const width = Math.max(1, Math.round((e.n / peak) * 100));
+      const share = total ? Math.round((e.n / total) * 100) : 0;
+      return `<li${e.rest ? ' class="rest"' : ''}>
+      <span class="bl-label" title="${esc(e.label)}">${esc(e.label)}</span>
+      <span class="bl-bar"><svg viewBox="0 0 100 8" preserveAspectRatio="none" aria-hidden="true"
+        ><rect x="0" y="0" width="${esc(width)}" height="8" rx="2"></rect></svg></span>
+      <span class="bl-n">${esc(e.n)}${total ? ` <span class="bl-pct">${esc(share)}%</span>` : ''}</span>
+    </li>`;
+    })
+    .join('');
+  return `<ul class="barlist">${rows}</ul>`;
+}
+
 export function pager(prevHref, nextHref) {
   const parts = [];
   if (prevHref) parts.push(`<a class="btn secondary" href="${esc(prevHref)}">Back</a>`);

@@ -113,6 +113,22 @@ nav.main a[aria-current=page]{background:var(--bg);color:var(--ink);font-weight:
 .chart svg{display:block;overflow:visible}
 .chart rect{fill:var(--accent,currentColor);opacity:.75}
 .chart rect:hover{opacity:1}
+/* A breakdown: label, bar, count. The grid is what keeps the bars lined up
+   when the labels are of wildly different lengths. */
+.barlist{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:6px}
+.barlist li{display:grid;grid-template-columns:minmax(0,10em) 1fr auto;gap:10px;align-items:center;font-size:13px}
+.barlist .bl-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.barlist .bl-bar{min-width:0}
+.barlist .bl-bar svg{display:block;width:100%;height:8px}
+.barlist .bl-bar rect{fill:var(--accent,currentColor);opacity:.75}
+.barlist .rest .bl-bar rect{opacity:.35}
+.barlist .rest .bl-label{color:var(--muted)}
+.barlist .bl-n{font-variant-numeric:tabular-nums;color:var(--muted)}
+.barlist .bl-pct{opacity:.7}
+/* Several breakdowns side by side, one per question. */
+.panels{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:18px}
+.panels h3{margin:0 0 4px}
+@media (max-width:640px){.barlist li{grid-template-columns:minmax(0,7em) 1fr auto}}
 .qrwrap{display:flex;gap:18px;flex-wrap:wrap;align-items:flex-start}
 .qrwrap form{flex:1 1 260px;min-width:0}
 /* The big code on the QR card. Scoped to that card, because the floating
@@ -184,6 +200,9 @@ button.danger,.btn.danger{background:transparent;color:var(--danger);border-colo
 button.link{background:none;border:none;color:var(--accent);padding:0;font-weight:400;
   text-decoration:underline;width:auto}
 button.small,.btn.small{padding:5px 10px;font-size:13px}
+/* The one of a row of choices you are already looking at: the same shape as
+   the links beside it, and plainly not another one of them. */
+.btn.current{background:var(--line);border-color:var(--line);color:var(--ink);cursor:default}
 /* Icon buttons: square, quiet until pointed at, and large enough to hit on
    a touch screen even though the glyph inside is 16px. */
 .iconbtn{display:inline-flex;align-items:center;justify-content:center;gap:6px;width:32px;height:32px;

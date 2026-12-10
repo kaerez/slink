@@ -91,6 +91,7 @@ uss:<userId>:<sidHash>           per-user session index, for sign-out-everywhere
 otp:<loginId>                    sign-in challenge (TTL)
 rl:<bucket>                      rate-limit counter (TTL)
 cnt:<host>:<pathLc>              approximate hit counter
+hit:<host>:<pathLc>:<invTs>:<r>  one arrival (TTL, newest first; off by default)
 aud:<invertedTs>:<rand>          audit entry (TTL, newest first)
 ```
 
@@ -673,6 +674,64 @@ The page works without JavaScript via a meta refresh.
 
 ---
 
+## Statistics
+
+Every link has a **Hits** card on its edit screen and an **Arrivals in
+detail** screen behind it (`/admin/links/stats`). Two separate things feed
+them.
+
+**The counter** (`cnt:`) is always there unless it is switched off, holds a
+running total and ninety days of daily buckets, and costs one read and one
+write per arrival. It is a floor rather than a count — see Known limits.
+
+**The per-arrival record** (`hit:`) is off until an administrator turns it
+on in Settings. When it is on, each arrival is written to its own key, so
+there is no read-modify-write to lose: KV's one-write-per-second ceiling is
+per key and no two arrivals share one. The screen summarises the most recent
+500 of them — one `list` call, because each key carries its row in its
+metadata — and lists the latest hundred in full:
+
+| | |
+|---|---|
+| When | to the second, UTC |
+| Where | country always; city and region where the Cloudflare plan supplies them |
+| Network | the AS organisation, e.g. the visitor's ISP |
+| Device and browser | derived from the user agent, which is itself not stored |
+| Came from | the referring site's **host**, never the page it was on |
+| Destination | which of the link's per-device destinations answered |
+| Address | only in the form the setting below asks for |
+
+A crawler or a chat client unfurling the link is recorded and marked, and
+counted apart from the rest rather than quietly inflating it.
+
+### What is kept about a visitor
+
+A network address and a city identify a person in the sense data-protection
+law means it. So the default is the quiet one — the record off entirely, and
+no address even once it is on — and the choices are explicit:
+
+- **The visitor's address**: not at all; with the last part removed
+  (`203.0.113.42` → `203.0.113.0`); as a one-way pseudonym, salted with this
+  installation's own `AUTH_SECRET` so it cannot be reversed by hashing the
+  whole of IPv4; or in full.
+- **The referring site**, host only.
+- **The device, browser and city**, derived; the raw user agent is dropped.
+- **Retention**, 1 to 365 days, default 30.
+
+Each record is written with the retention as its KV lifetime, so shortening
+the period does not shorten what is already stored. A link's own screen can
+delete its records on demand, and deleting a link deletes them with it.
+Reading them is the same permission as changing the link — owner, directory
+administrator, administrator — not everyone who can see the link in a
+listing.
+
+Whether this installation may collect any of it, on what basis, with what
+notice and for how long, is a decision for whoever is accountable for it.
+The software makes the decision explicit and keeps to it; it does not make
+it.
+
+---
+
 ## Security
 
 - **Transport and headers.** HSTS, a strict CSP, `nosniff`, `no-referrer`,
@@ -724,6 +783,11 @@ The page works without JavaScript via a meta refresh.
   says "or more". Counting every hit needs a primitive that can increment —
   a Durable Object, or Analytics Engine — which is a deployment change
   rather than a code one, and nothing else depends on the figure.
+- **A statistics screen describes a window, not all of history.** It
+  summarises the most recent 500 arrivals still on record and says so. An
+  older arrival is in neither the summary nor the table, and anything past
+  the retention period is gone for good. The counter above the breakdowns
+  is not windowed and keeps ninety days of daily totals.
 - The same lack of compare-and-set means the twenty-passkey cap per account
   can be passed by registering from two tabs at the same instant. It is a
   sanity bound on how much one account can store, not a security boundary.

@@ -161,6 +161,11 @@ export const MESSAGES = {
   'settings.updated': ['ok', 'Settings saved.'],
   'link.createdMany': ['ok', 'Created on every domain you chose.'],
   'link.moved2': ['ok', 'Moved to the other domain.'],
+  'hits.cleared': ['ok', 'The arrival records for this link were deleted.'],
+  'hits.cleared.partial': [
+    'ok',
+    'Some of the arrival records were deleted; run it again to remove the rest.',
+  ],
   'link.locked': ['ok', 'Password saved. Anyone who had already answered will be asked again.'],
   'link.unlocked': ['ok', 'Password removed. The link resolves without one now.'],
   'audit.purged': ['ok', 'Settings saved. Audit entries past the new retention were removed.'],

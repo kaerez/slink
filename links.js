@@ -8,6 +8,7 @@
  * finds them.
  */
 
+import { deleteHits } from './hits.js';
 import { K } from './kv.js';
 import { mergeNames } from './pending.js';
 import { REDIRECT_STATUSES } from './domains.js';
@@ -94,6 +95,11 @@ export async function deleteLink(cfg, link) {
   await cfg.store.delete(K.link(link.host, link.pathLc));
   if (link.ownerId) await cfg.store.delete(K.owner(link.ownerId, link.host, link.pathLc));
   await cfg.store.delete(K.clicks(link.host, link.pathLc));
+  // The arrivals go with it: a shortcut that no longer exists has no reason
+  // to leave a record of who followed it behind. One bounded pass - whatever
+  // a very busy link leaves over expires on the retention it was written
+  // with, rather than this spending the request's whole budget on deletes.
+  await deleteHits(cfg, link.host, link.pathLc);
 }
 
 /** One page of links on a host, optionally scoped to a directory prefix. */

@@ -14,6 +14,7 @@ import { getDirectory, governingDirectory } from './directories.js';
 import { resolveMissing } from './dirmissing.js';
 import { GO_PARAM, needsExemption, policyFor, resolveLink, userExemption } from './interstitial.js';
 import { bumpClicks, getLink, isExpired, isPending, isServable } from './links.js';
+import { recordHit } from './hits.js';
 import { isCrawler, previewAllowed, previewPage } from './preview.js';
 import {
   cookieName,
@@ -217,9 +218,20 @@ export async function handleRedirect(ctx) {
   const skip = url.searchParams.get(GO_PARAM) === '1';
 
   // Count the arrival, not the continue, so a hidden-destination link that
-  // comes back through us a second time is not counted twice.
-  if (cfg.settings.countClicks !== false && !skip) {
-    ctx.waitUntil(bumpClicks(cfg, host, key));
+  // comes back through us a second time is not counted twice. The per-hit
+  // record follows the same rule, and for the same reason; it writes nothing
+  // at all unless an administrator turned it on. See hits.js.
+  if (!skip) {
+    if (cfg.settings.countClicks !== false) ctx.waitUntil(bumpClicks(cfg, host, key));
+    ctx.waitUntil(
+      recordHit(cfg, {
+        host,
+        pathLc: key,
+        request: ctx.request,
+        ip: ctx.ip,
+        slot: picked.slot,
+      })
+    );
   }
 
   // A crawler that would unfurl this link is served the card instead of a
