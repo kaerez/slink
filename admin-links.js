@@ -53,6 +53,7 @@ import {
 import {
   addressNote,
   arrivalsTable,
+  expandedFacets,
   facetCards,
   filterChips,
   filterForm,
@@ -2294,7 +2295,10 @@ async function statsPage(ctx) {
   const history = await readClickHistory(cfg, host, pathLc, { days });
 
   const narrowed = filtered(filter);
-  const sum = summarize(rows);
+  // A breakdown asked for in full is counted in full; the rest keep to
+  // their biggest few.
+  const full = expandedFacets(params);
+  const sum = summarize(rows, { full });
   const clearToken = await formToken(ctx, 'link.hits.clear');
   const shortUrl = 'https://' + host + '/' + link.path;
   const showIp = policy.ip !== 'none';
@@ -2308,9 +2312,7 @@ async function statsPage(ctx) {
   // What the screen is actually describing, said once rather than implied.
   const windowNote = more
     ? `The most recent ${WINDOW} arrivals still on record; anything older is not read here.`
-    : `Every arrival still on record: ${all.length}, kept for ${policy.retentionDays} day${
-        policy.retentionDays === 1 ? '' : 's'
-      }.`;
+    : '';
 
   const body = `
 ${flashFrom(url)}
@@ -2325,7 +2327,7 @@ ${flashFrom(url)}
   <h2>How often it is followed</h2>
   <p class="hint">${esc(history.total)} or more in total${
     history.lastAt ? ', last one ' + esc(fmtTime(history.lastAt)) : ''
-  }. This is the counter, which every installation keeps: arrivals at the same moment can overwrite one another in it, so the total is a floor rather than an exact figure. It is kept a day at a time, so a window shorter than a day shows that day's column; the arrivals below follow the period exactly.</p>
+  }.</p>
   ${clickChart(history.series)}
   ${rangeButtons(href, filter.win)}
 </div>
@@ -2352,17 +2354,16 @@ ${
 </div>`
       : `<div class="card">
   <h2>Narrow it down</h2>
-  <p class="hint">${esc(windowNote)}${
-          sum.bots
-            ? ` ${esc(sum.bots)} of the arrivals shown look like a crawler or a chat client unfurling the link rather than a person.`
-            : ''
-        } A filter narrows that window rather than reaching past it. Every bar below is a link: follow one to narrow by it, follow it again to widen back out.</p>
+  ${windowNote ? `<p class="hint">${esc(windowNote)}</p>` : ''}
   ${filterChips(filter, href)}
   ${filterForm({
     action: '/admin/links/stats',
     carry:
       hidden('host', host) +
       hidden('path', pathLc) +
+      // How the screen is being looked at survives a submission; what it
+      // is narrowed to is what the controls below are for.
+      full.map((key) => hidden('all', key)).join('') +
       (tableRows === TABLE_ROWS ? '' : hidden('rows', String(tableRows))),
     filter,
     clearHref: narrowed ? statsLink(host, pathLc, '') : '',
@@ -2376,7 +2377,7 @@ ${
   ${timePanels(sum)}
 </div>
 
-${facetCards(sum, { href, filter, showIp, ipMode: policy.ip })}
+${facetCards(sum, { href, filter, showIp, ipMode: policy.ip, full })}
 
 <div class="card">
   <h2>Arrivals</h2>
@@ -2400,7 +2401,7 @@ ${facetCards(sum, { href, filter, showIp, ipMode: policy.ip })}
 </div>`
 }`;
 
-  return adminPage(ctx, { title: link.path + ' - arrivals', nav: 'links', body });
+  return adminPage(ctx, { title: link.path + ' - arrivals', nav: 'links', body, roomy: true });
 }
 
 /**

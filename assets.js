@@ -35,6 +35,7 @@ body{margin:0;background:var(--bg);color:var(--ink);
 a{color:var(--accent)}
 code,kbd,.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
 .wrap{max-width:1040px;margin:0 auto;padding:16px}
+.wrap.roomy{max-width:1480px}
 .narrow{max-width:440px}
 header.top{border-bottom:1px solid var(--line);background:var(--panel)}
 /* Two rows on purpose: who you are on the first, where you can go on the
@@ -154,7 +155,8 @@ nav.main a[aria-current=page]{background:var(--bg);color:var(--ink);font-weight:
 /* A breakdown: label, bar, count. The grid is what keeps the bars lined up
    when the labels are of wildly different lengths. */
 .barlist{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:6px}
-.barlist li{display:grid;grid-template-columns:minmax(0,15em) 1fr auto;gap:10px;align-items:center;font-size:13px}
+.barlist li{display:grid;grid-template-columns:minmax(0,auto) minmax(48px,1fr) auto;
+  gap:10px;align-items:center;font-size:13px}
 /* A label wraps to a second line rather than ending in an ellipsis: these
    are country names, referrers and addresses, and half of one of those
    tells the reader nothing they can act on. */
@@ -219,9 +221,15 @@ nav.main a[aria-current=page]{background:var(--bg);color:var(--ink);font-weight:
 .filters>.actions{align-self:flex-start;margin-top:calc(13px * 1.55 + 5px)}
 .filters .field{margin:0;flex:1 1 150px;min-width:0}
 .filters .field.multi{flex:1 1 230px}
+.filters .field.search{flex:2 1 280px}
+/* A window's longest name is "Everything recorded"; at the shared basis
+   the box clipped it. A date and time box, by contrast, never needs more
+   room than the value it holds. */
+.filters .field.period{flex:1 1 200px}
+.filters .field.when{flex:0 1 250px}
+.filters .field.bots{flex:0 1 230px}
 .filters .actions{margin-top:0}
 @media (max-width:640px){
-  .barlist li{grid-template-columns:minmax(0,8em) 1fr auto}
   .cols-axis.dense span:nth-last-child(2n),
   .cols-vals.dense span:nth-last-child(2n){visibility:hidden}
 }
@@ -369,6 +377,14 @@ td.when{text-align:left;white-space:nowrap;font-variant-numeric:tabular-nums;
   direction:ltr;unicode-bidi:isolate}
 td.addr,td.addr a{text-align:left;overflow-wrap:anywhere;
   font-variant-numeric:tabular-nums;direction:ltr;unicode-bidi:isolate}
+/* Nearly every cell is a way into the filter. Painting them all in the
+   accent colour would turn a table of facts into a wall of blue, so a cell
+   reads as text and shows what it is only under the pointer, the way a bar
+   label does. */
+.cards-sm td a{color:inherit;text-decoration:none;
+  border-bottom:1px dotted color-mix(in srgb,var(--line) 70%,transparent)}
+.cards-sm td a:hover,.cards-sm td a:focus{color:var(--accent);border-bottom-color:var(--accent)}
+.cards-sm td a:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:2px}
 /* The row under a table: paging on the left, size and export on the right. */
 .tablefoot{display:flex;gap:9px;flex-wrap:wrap;align-items:center;margin-top:14px}
 .tablefoot .grow{flex:1 1 auto;min-width:0}

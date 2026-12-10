@@ -601,6 +601,15 @@ export const DEFAULT_RANGE = 'all';
 /** How many values one facet may be narrowed to at once. */
 export const MAX_PICKS = 20;
 
+/**
+ * How many values one breakdown lists when it is asked for all of them.
+ *
+ * A breakdown normally shows its biggest few; asking for the rest should
+ * not be able to put one row per address on the page, so the full list is
+ * still a list with an end to it.
+ */
+export const FULL_TOP = 200;
+
 export const BOT_MODES = ['all', 'none', 'only'];
 
 /**
@@ -622,6 +631,10 @@ export function parseFilter(params, { now: nowSec = Math.floor(Date.now() / 1000
     // differently from one carrying it once.
     if (raw.length) picks[facet.key] = [...new Set(raw)].slice(0, MAX_PICKS);
   }
+  // One typed term, matched against everything the records hold about an
+  // arrival - or, when it names a network, against the address alone.
+  const q = String(params.get('q') || '').trim().slice(0, 120);
+  const net = parseCidr(q);
   const bots = String(params.get('bots') || 'all');
   let from = validMoment(params.get('from'));
   let to = validMoment(params.get('to'));
@@ -643,6 +656,11 @@ export function parseFilter(params, { now: nowSec = Math.floor(Date.now() / 1000
 
   return {
     picks,
+    q,
+    // Both resolved once here, for the reason `since` is: matching a row
+    // stays a comparison rather than a parse repeated for every row.
+    net,
+    needle: net ? '' : q.toLowerCase(),
     bots: BOT_MODES.includes(bots) ? bots : 'all',
     from,
     to,
@@ -672,10 +690,112 @@ export function rangeDays(filter, { now: nowSec = Math.floor(Date.now() / 1000) 
 export function filtered(filter) {
   return (
     Object.keys(filter.picks).length > 0 ||
+    !!filter.q ||
     filter.bots !== 'all' ||
     !!filter.since ||
     !!filter.until
   );
+}
+
+/**
+ * An address as a number, with how many bits it is written in.
+ *
+ * Returns null for anything that is not an address, which is what a
+ * pseudonym is: an installation recording hashed addresses answers no
+ * question about networks, and says so rather than matching nothing
+ * quietly.
+ */
+function bitsOfV4(text) {
+  const parts = String(text).split('.');
+  if (parts.length !== 4) return null;
+  let value = 0n;
+  for (const part of parts) {
+    if (!/^\d{1,3}$/.test(part)) return null;
+    const n = Number(part);
+    if (n > 255) return null;
+    value = (value << 8n) | BigInt(n);
+  }
+  return value;
+}
+
+function bitsOfV6(text) {
+  if (!/^[0-9a-f:.]+$/i.test(text)) return null;
+  const halves = String(text).split('::');
+  if (halves.length > 2) return null;
+  const head = halves[0] === '' ? [] : halves[0].split(':');
+  const tail = halves.length === 2 && halves[1] !== '' ? halves[1].split(':') : [];
+  // `::ffff:203.0.113.5` writes an address of the older kind in the last
+  // two groups, so it is widened into them before anything is counted.
+  const groups = tail.length ? tail : head;
+  const last = groups[groups.length - 1];
+  if (last !== undefined && last.includes('.')) {
+    const four = bitsOfV4(last);
+    if (four === null) return null;
+    groups.splice(groups.length - 1, 1, (four >> 16n).toString(16), (four & 0xffffn).toString(16));
+  }
+  const missing = 8 - (head.length + tail.length);
+  if (halves.length === 2 ? missing < 0 : missing !== 0) return null;
+  const all = head.concat(new Array(halves.length === 2 ? missing : 0).fill('0'), tail);
+  let value = 0n;
+  for (const group of all) {
+    if (!/^[0-9a-f]{1,4}$/i.test(group)) return null;
+    value = (value << 16n) | BigInt(Number.parseInt(group, 16));
+  }
+  return value;
+}
+
+function ipToBits(text) {
+  const value = String(text).includes(':') ? bitsOfV6(text) : bitsOfV4(text);
+  return value === null ? null : { value, width: String(text).includes(':') ? 128 : 32 };
+}
+
+/**
+ * A search term that names a network rather than a word.
+ *
+ * `203.0.113.0/24` and `2001:db8::/32` are networks. A bare address is
+ * not: as a word it already finds itself, and reading it as a network
+ * would quietly turn one address into a question about millions.
+ */
+export function parseCidr(value) {
+  const text = String(value || '').trim();
+  const slash = text.lastIndexOf('/');
+  if (slash < 1) return null;
+  const addr = ipToBits(text.slice(0, slash));
+  if (!addr) return null;
+  const bits = Number.parseInt(text.slice(slash + 1), 10);
+  if (!Number.isInteger(bits) || bits < 0 || bits > addr.width) return null;
+  if (!/^\d{1,3}$/.test(text.slice(slash + 1))) return null;
+  const shift = BigInt(addr.width - bits);
+  return { width: addr.width, bits, shift, base: (addr.value >> shift) << shift };
+}
+
+/** Does this address sit inside that network? */
+export function ipInNet(ip, net) {
+  if (!ip || !net) return false;
+  const addr = ipToBits(String(ip));
+  if (!addr || addr.width !== net.width) return false;
+  return ((addr.value >> net.shift) << net.shift) === net.base;
+}
+
+/**
+ * Everything about one arrival that a typed search can match, lowercased.
+ *
+ * Both the stored value and the way it reads on screen go in, so `il`
+ * finds Israel through the country code and `Israel` finds it through the
+ * label, and whoever is typing need not know which of the two is kept.
+ * A value that is absent contributes nothing: `-` is how a filter asks
+ * for that, and a word should not match the words standing in for it.
+ */
+export function textOf(row) {
+  const parts = [];
+  for (const facet of FACETS) {
+    const value = facet.of(row) || '';
+    if (!value) continue;
+    parts.push(value);
+    const label = facetLabel(facet, value);
+    if (label && label !== value) parts.push(label);
+  }
+  return parts.join('\n').toLowerCase();
 }
 
 /** Does one arrival belong on a filtered screen? */
@@ -693,6 +813,10 @@ export function matches(row, filter) {
     // NONE stands for the value being absent, so it matches an empty one.
     if (!want.some((v) => (v === NONE ? have === '' : have === v))) return false;
   }
+  // Last, because it is the one test that reads the whole row rather than
+  // one value of it.
+  if (filter.net) return ipInNet(row.i, filter.net);
+  if (filter.needle) return textOf(row).includes(filter.needle);
   return true;
 }
 
@@ -774,13 +898,16 @@ export function busiest(entries) {
 }
 
 /** Everything the statistics screen shows about a set of arrivals. */
-export function summarize(rows, { top = 8 } = {}) {
+export function summarize(rows, { top = 8, full = [] } = {}) {
+  const whole = new Set(full);
   const people = rows.filter((r) => !r.x);
   const seen = new Set();
   for (const row of rows) if (row.i) seen.add(row.i);
 
   const facets = {};
-  for (const facet of FACETS) facets[facet.key] = tally(rows, facet, { top });
+  for (const facet of FACETS) {
+    facets[facet.key] = tally(rows, facet, { top: whole.has(facet.key) ? FULL_TOP : top });
+  }
 
   const days = byDay(rows);
   const hours = byHour(rows);

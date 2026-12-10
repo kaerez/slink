@@ -20,17 +20,15 @@
  */
 
 import {
-  CHANNEL_LABELS,
   channelOf,
   DEFAULT_RANGE,
-  DEVICE_LABELS,
   FACET_BY_KEY,
   FACETS,
   facetLabel,
+  FULL_TOP,
   NONE,
   RANGE_BY_KEY,
   RANGES,
-  slotLabel,
   TABLE_ROWS,
   TABLE_SIZES,
   whereFrom,
@@ -45,6 +43,22 @@ export const NARROW_FACETS = FACETS.filter((f) => !f.wide);
 /** A facet by name, for the screens that lay their panels out by hand. */
 export function facet(key) {
   return FACET_BY_KEY.get(key);
+}
+
+/**
+ * The breakdowns the reader has asked to see in full, named in `all`.
+ *
+ * This is how the screen is being looked at rather than what it is
+ * narrowed to, so it is read here and not in `parseFilter`: it changes
+ * nothing about which arrivals count.
+ */
+export function expandedFacets(params) {
+  const out = [];
+  for (const value of params.getAll('all')) {
+    const f = FACET_BY_KEY.get(String(value));
+    if (f && !out.includes(f.key)) out.push(f.key);
+  }
+  return out;
 }
 
 /**
@@ -78,8 +92,14 @@ export function queryWith(from, changes = {}) {
  * Clicking a bar narrows the screen to that value; clicking the one already
  * chosen widens it again, which is also why it is still drawn.
  */
-export function facetPanel(f, entries, total, { href, chosen = [], note = '' }) {
+export function facetPanel(
+  f,
+  entries,
+  total,
+  { href, chosen = [], note = '', expanded = false, full = [] }
+) {
   const picked = chosen || [];
+  const rest = (entries || []).some((e) => e.rest);
   const rows = (entries || []).map((e) => {
     if (e.rest) return e;
     const value = e.value === '' ? NONE : e.value;
@@ -90,15 +110,30 @@ export function facetPanel(f, entries, total, { href, chosen = [], note = '' }) 
     return {
       ...e,
       on,
-      href: href({ [f.param]: next }),
+      // Narrowing changes which rows there are, so it starts at the
+      // first page rather than wherever the reader had got to.
+      href: href({ [f.param]: next, page: null }),
       title: on
         ? 'Stop narrowing to ' + e.label
         : (picked.length ? 'Also include ' : 'Narrow to ') + e.label,
     };
   });
+  // The biggest few are what a glance is for, but the value somebody came
+  // here for may not be among them, so the rest of the list is one link
+  // away rather than out of reach.
+  const widen = expanded
+    ? `<a href="${esc(
+        href({ all: full.filter((k) => k !== f.key), page: null })
+      )}">Show the biggest few again</a>`
+    : rest
+      ? `<a href="${esc(href({ all: full.concat([f.key]), page: null }))}">List every value</a>`
+      : '';
+  const capped = expanded && rest ? `Only the first ${FULL_TOP} are listed. ` : '';
   return `<div><h3>${esc(f.title)}</h3>${
     note ? `<p class="note">${esc(note)}</p>` : ''
-  }${barList(rows, { total, empty: 'Nothing recorded.' })}</div>`;
+  }${barList(rows, { total, empty: 'Nothing recorded.' })}${
+    widen ? `<p class="note">${esc(capped)}${widen}</p>` : ''
+  }</div>`;
 }
 
 /** Several panels side by side. */
@@ -118,7 +153,7 @@ export function filterChips(filter, href) {
       out.push({
         kind: f.title,
         label: value === NONE ? f.blank : facetLabel(f, value),
-        href: href({ [f.param]: values.filter((v) => v !== value) }),
+        href: href({ [f.param]: values.filter((v) => v !== value), page: null }),
       });
     }
   }
@@ -129,14 +164,21 @@ export function filterChips(filter, href) {
         filter.win === 'custom'
           ? (filter.from || 'the beginning') + ' to ' + (filter.to || 'now')
           : (RANGE_BY_KEY.get(filter.win) || {}).label || filter.win,
-      href: href({ win: null, from: null, to: null, days: null }),
+      href: href({ win: null, from: null, to: null, days: null, page: null }),
     });
   }
   if (filter.bots !== 'all') {
     out.push({
       kind: 'Crawlers',
       label: filter.bots === 'only' ? 'Crawlers only' : 'People only',
-      href: href({ bots: null }),
+      href: href({ bots: null, page: null }),
+    });
+  }
+  if (filter.q) {
+    out.push({
+      kind: filter.net ? 'Network' : 'Search',
+      label: filter.q,
+      href: href({ q: null, page: null }),
     });
   }
   return chips(out);
@@ -163,9 +205,19 @@ export function filterForm({ action, carry = '', filter, clearHref = '', extra =
     ${carry}${kept}
     <div class="filters">
       ${extra}
+      ${field({
+        name: 'q',
+        label: 'Search',
+        type: 'search',
+        value: filter.q,
+        cls: 'search',
+        placeholder: 'A word, or a network',
+        note: 'Matches anything recorded about an arrival. A term like 203.0.113.0/24 matches the address instead.',
+      })}
       ${select({
         name: 'win',
         label: 'Period',
+        cls: 'period',
         value: filter.win,
         options: RANGES.map((r) => ({ value: r.key, label: r.label })),
         note: 'A custom range reads the two boxes beside this one.',
@@ -174,17 +226,20 @@ export function filterForm({ action, carry = '', filter, clearHref = '', extra =
         name: 'from',
         label: 'From (UTC)',
         type: 'datetime-local',
+        cls: 'when',
         value: moment(filter.from, false),
       })}
       ${field({
         name: 'to',
         label: 'To (UTC)',
         type: 'datetime-local',
+        cls: 'when',
         value: moment(filter.to, true),
       })}
       ${select({
         name: 'bots',
         label: 'Crawlers and unfurls',
+        cls: 'bots',
         value: filter.bots,
         options: [
           { value: 'all', label: 'Include them' },
@@ -266,10 +321,19 @@ export function timePanels(sum) {
  * panel is replaced by a sentence rather than drawn empty when no address
  * is kept, because an empty panel reads as "nobody" instead of "not asked".
  */
-export function facetCards(sum, { href, filter, wide = false, showIp = false, ipMode = '' }) {
+export function facetCards(
+  sum,
+  { href, filter, wide = false, showIp = false, ipMode = '', full = [] }
+) {
   const chosen = (key) => filter.picks[key] || [];
   const panel = (key, note) =>
-    facetPanel(facet(key), sum.facets[key], sum.total, { href, chosen: chosen(key), note });
+    facetPanel(facet(key), sum.facets[key], sum.total, {
+      href,
+      chosen: chosen(key),
+      note,
+      expanded: full.includes(key),
+      full,
+    });
 
   return `${
     wide
@@ -318,29 +382,37 @@ export function facetCards(sum, { href, filter, wide = false, showIp = false, ip
  * to go that the reader meant.
  */
 export function arrivalsTable(rows, { href, showIp = false, wide = false }) {
-  const cell = (key, value, text) => {
+  // Every cell is a way into the same filter the breakdowns use. A value
+  // on a row is interesting because of what else shares it, and reading
+  // one off the table only to type it into a box is work the page can do.
+  const cell = (key, value, text, blank = '\u2014') => {
     const f = facet(key);
     const shown = text === undefined ? facetLabel(f, value) : text;
-    if (!shown || shown === f.blank) return '—';
-    return `<a href="${esc(href({ [f.param]: value === '' ? NONE : value }))}">${esc(shown)}</a>`;
+    const absent = !shown || shown === f.blank;
+    return `<a href="${esc(
+      href({ [f.param]: value === '' ? NONE : value, page: null })
+    )}" title="${esc(f.title + ': ' + (shown || f.blank))}">${esc(absent ? blank : shown)}</a>`;
   };
+  const sub = (inner) => `<span class="sub-cell">${inner}</span>`;
 
   const body = rows
     .map(
       (r) => `<tr>
       <td class="when">${esc(fmtTime(r.t))}</td>
       ${wide ? `<td>${cell('link', r.h && r.w ? r.h + '/' + r.w : '')}</td>` : ''}
-      <td>${cell('country', r.c || '')}${
-        whereFrom(r) ? `<span class="sub-cell">${esc(whereFrom(r))}</span>` : ''
-      }${r.x ? ' <span class="badge ro">crawler</span>' : ''}</td>
-      <td>${esc(r.n || '—')}${r.o ? `<span class="sub-cell">${esc(r.o)}</span>` : ''}</td>
-      <td>${esc(
-        [DEVICE_LABELS[r.d] || r.d, r.p, r.b].filter(Boolean).join(' · ') || '—'
-      )}${r.l ? `<span class="sub-cell">${esc(r.l)}</span>` : ''}</td>
-      <td>${cell('referrer', r.f || '', r.f || 'Direct')}<span class="sub-cell">${esc(
-        CHANNEL_LABELS[channelOf(r.f)]
-      )}</span></td>
-      <td>${esc(slotLabel(r.s))}</td>
+      <td>${cell('country', r.c || '')}${whereFrom(r) ? sub(cell('place', whereFrom(r))) : ''}${
+        r.x ? ' <span class="badge ro">crawler</span>' : ''
+      }</td>
+      <td>${cell('network', r.n || '')}${r.o ? sub(cell('edge', r.o)) : ''}</td>
+      <td>${
+        [r.d ? cell('device', r.d) : '', r.p ? cell('platform', r.p) : '', r.b ? cell('browser', r.b) : '']
+          .filter(Boolean)
+          .join(' \u00b7 ') || '\u2014'
+      }${r.l ? sub(cell('language', r.l)) : ''}</td>
+      <td>${cell('referrer', r.f || '', r.f || 'Direct')}${
+        r.f ? sub(cell('channel', channelOf(r.f))) : ''
+      }</td>
+      <td>${cell('slot', r.s || '', undefined, facet('slot').blank)}</td>
       ${showIp ? `<td class="addr">${cell('visitor', r.i || '')}</td>` : ''}
     </tr>`
     )
@@ -352,13 +424,6 @@ export function arrivalsTable(rows, { href, showIp = false, wide = false }) {
   </tr></thead><tbody>${body}</tbody></table></div>`;
 }
 
-/**
- * Which slice of the arrivals one page is showing.
- *
- * The page number is clamped rather than trusted: `?page=900` on a listing
- * with four pages is a typo or a stale bookmark, and the last page is a
- * better answer to it than an empty screen.
- */
 export function pageOf(rows, { limit = TABLE_ROWS, page = 0 } = {}) {
   const size = Math.max(1, limit);
   const total = rows.length;

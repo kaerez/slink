@@ -293,8 +293,12 @@ function hostPicker(ctx) {
 }
 
 /** Render an admin page inside the shared chrome. */
-export function adminPage(ctx, { title, nav, body, status = 200, externalImages = false }) {
+export function adminPage(
+  ctx,
+  { title, nav, body, status = 200, externalImages = false, roomy = false }
+) {
   const markup = layout({
+    roomy,
     title: title + ' - ' + ctx.cfg.appName,
     appName: ctx.cfg.appName,
     footerText: ctx.cfg.footerText,

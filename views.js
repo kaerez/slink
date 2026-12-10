@@ -32,6 +32,11 @@ export function layout({
   nav = [],
   turnstile = false,
   narrow = false,
+  // A screen of tables and breakdowns reads better across more of a wide
+  // display than a column sized for prose does. Forms keep the narrower
+  // measure, because a line of text that long is harder to read, not
+  // easier.
+  roomy = false,
   host = '',
   footer = '',
   homeHref = '/admin',
@@ -77,12 +82,12 @@ export function layout({
 <link rel="apple-touch-icon" href="${esc(ICON_HREF)}">
 ${turnstile ? turnstileScriptTag() : ''}
 </head><body>
-<header class="top"><div class="wrap">
+<header class="top"><div class="wrap${roomy ? ' roomy' : ''}">
   <a class="brand" href="${esc(homeHref)}">${esc(appName)}</a>
   ${headerExtra || (!account && host ? `<span class="hostname">${esc(host)}</span>` : '')}
   ${navHtml}${acctHtml}
 </div></header>
-<main class="wrap${narrow ? ' narrow' : ''}">${body}</main>
+<main class="wrap${roomy ? ' roomy' : ''}${narrow ? ' narrow' : ''}">${body}</main>
 <footer class="foot">${footer ? `<div>${footer}</div>` : ''}${
     // Set by FOOTER_TEXT. Escaped like any other configured string, and
     // the line is left out altogether when there is nothing to put in it.
@@ -128,8 +133,9 @@ export function field({
   attrs = '',
   autocomplete,
   tooltip = '',
+  cls = '',
 }) {
-  return `<div class="field">
+  return `<div class="field${cls ? ' ' + cls : ''}">
   <label for="f_${esc(name)}">${esc(label)}${tooltip ? hint(tooltip) : ''}</label>
   <input id="f_${esc(name)}" name="${esc(name)}" type="${esc(type)}" value="${esc(value)}"
     ${placeholder ? `placeholder="${esc(placeholder)}"` : ''}
@@ -149,7 +155,7 @@ export function textarea({ name, label, value = '', note = '', placeholder = '' 
 </div>`;
 }
 
-export function select({ name, label, value, options, note = '', attrs = '', tooltip = '' }) {
+export function select({ name, label, value, options, note = '', attrs = '', tooltip = '', cls = '' }) {
   const opts = options
     .map(
       (o) =>
@@ -160,7 +166,7 @@ export function select({ name, label, value, options, note = '', attrs = '', too
         }>${esc(o.label)}</option>`
     )
     .join('');
-  return `<div class="field">
+  return `<div class="field${cls ? ' ' + cls : ''}">
   <label for="f_${esc(name)}">${esc(label)}${tooltip ? hint(tooltip) : ''}</label>
   <select id="f_${esc(name)}" name="${esc(name)}" ${attrs}>${opts}</select>
   ${note ? `<p class="note">${esc(note)}</p>` : ''}
