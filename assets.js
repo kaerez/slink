@@ -125,9 +125,40 @@ nav.main a[aria-current=page]{background:var(--bg);color:var(--ink);font-weight:
 .barlist .rest .bl-label{color:var(--muted)}
 .barlist .bl-n{font-variant-numeric:tabular-nums;color:var(--muted)}
 .barlist .bl-pct{opacity:.7}
+.barlist .bl-label a{color:inherit;text-decoration:none;border-bottom:1px dotted var(--line)}
+.barlist .bl-label a:hover,.barlist .bl-label a:focus{color:var(--accent);border-bottom-color:var(--accent)}
+/* The row the screen is already narrowed to: its link leads back out. */
+.barlist .on .bl-label a{color:var(--accent);border-bottom-style:solid}
+.barlist .on .bl-bar rect{opacity:1}
 /* Several breakdowns side by side, one per question. */
 .panels{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:18px}
 .panels h3{margin:0 0 4px}
+.panels>div{min-width:0}
+/* The figures a statistics screen opens with. */
+.stats{list-style:none;margin:0 0 14px;padding:0;display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:12px}
+.stats li{display:flex;flex-direction:column;gap:1px;padding:10px 12px;min-width:0;
+  border:1px solid var(--line);border-radius:8px;
+  background:color-mix(in srgb,var(--line) 12%,transparent)}
+.stats .stat-n{font-size:20px;font-weight:650;letter-spacing:-.01em;
+  font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.stats .stat-k{color:var(--muted);font-size:12.5px}
+.stats .stat-note{color:var(--muted);font-size:11.5px;opacity:.85}
+/* What the screen is narrowed to, each with the way back out. */
+.chips{list-style:none;margin:0 0 12px;padding:0;display:flex;flex-wrap:wrap;gap:8px}
+.chips .chip{display:inline-flex;align-items:center;gap:6px;max-width:100%;
+  padding:3px 4px 3px 9px;border:1px solid var(--line);border-radius:999px;font-size:12.5px;
+  background:var(--panel)}
+.chips .chip-k{color:var(--muted)}
+.chips .chip-v{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+.chips .chip-x{display:inline-flex;align-items:center;justify-content:center;
+  width:18px;height:18px;border-radius:999px;text-decoration:none;color:var(--muted);
+  background:color-mix(in srgb,var(--line) 40%,transparent)}
+.chips .chip-x:hover,.chips .chip-x:focus{color:var(--accent-ink);background:var(--danger)}
+/* The filter row: dates and a switch, laid out like any other field row. */
+.filters{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end}
+.filters .field{margin:0;flex:1 1 150px;min-width:0}
+.filters .actions{margin-top:0}
 @media (max-width:640px){.barlist li{grid-template-columns:minmax(0,7em) 1fr auto}}
 .qrwrap{display:flex;gap:18px;flex-wrap:wrap;align-items:flex-start}
 .qrwrap form{flex:1 1 260px;min-width:0}

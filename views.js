@@ -325,8 +325,14 @@ export function barList(entries, { total = 0, empty = 'Nothing recorded.' } = {}
     .map((e) => {
       const width = Math.max(1, Math.round((e.n / peak) * 100));
       const share = total ? Math.round((e.n / total) * 100) : 0;
-      return `<li${e.rest ? ' class="rest"' : ''}>
-      <span class="bl-label" title="${esc(e.label)}">${esc(e.label)}</span>
+      const cls = [e.rest ? 'rest' : '', e.on ? 'on' : ''].filter(Boolean).join(' ');
+      // A row that can be drilled into is a link; the one already being
+      // filtered by is a link too, back out of it.
+      const label = e.href
+        ? `<a href="${esc(e.href)}">${esc(e.label)}</a>`
+        : esc(e.label);
+      return `<li${cls ? ` class="${cls}"` : ''}>
+      <span class="bl-label" title="${esc(e.title || e.label)}">${label}</span>
       <span class="bl-bar"><svg viewBox="0 0 100 8" preserveAspectRatio="none" aria-hidden="true"
         ><rect x="0" y="0" width="${esc(width)}" height="8" rx="2"></rect></svg></span>
       <span class="bl-n">${esc(e.n)}${total ? ` <span class="bl-pct">${esc(share)}%</span>` : ''}</span>
@@ -334,6 +340,69 @@ export function barList(entries, { total = 0, empty = 'Nothing recorded.' } = {}
     })
     .join('');
   return `<ul class="barlist">${rows}</ul>`;
+}
+
+/**
+ * A row of columns, one per entry: the shape of something across a fixed
+ * set of buckets - the hours of a day, the days of a week.
+ *
+ * Drawn the same way as the daily chart and for the same reason: an SVG
+ * scaled by its viewBox keeps every page free of inline styles.
+ */
+export function columnChart(entries, { height = 48, caption = '', empty = '' } = {}) {
+  if (!entries || !entries.length) return '';
+  const peak = entries.reduce((m, e) => Math.max(m, e.n), 0);
+  if (!peak) return `<p class="note">${esc(empty || 'Nothing recorded.')}</p>`;
+  const gap = 2;
+  const barWidth = 8;
+  const width = entries.length * (barWidth + gap) - gap;
+  const bars = entries
+    .map((e, i) => {
+      const h = Math.max(1, Math.round((e.n / peak) * height));
+      return `<rect x="${i * (barWidth + gap)}" y="${height - h}" width="${barWidth}"
+        height="${h}" rx="1"><title>${esc(e.label)}: ${esc(e.n)}</title></rect>`;
+    })
+    .join('');
+  return `<div class="chart">
+  <svg viewBox="0 0 ${width} ${height}" width="100%" height="${height}" role="img"
+       preserveAspectRatio="none" aria-label="${esc(caption || 'Distribution')}, peak ${esc(
+    peak
+  )}">${bars}</svg>
+  ${caption ? `<p class="note">${esc(caption)}</p>` : ''}
+</div>`;
+}
+
+/**
+ * The handful of numbers a screen opens with. A figure nobody can know is
+ * left out rather than shown as zero, which would be a different claim.
+ */
+export function statRow(items) {
+  const cells = items
+    .filter(Boolean)
+    .map(
+      (s) => `<li><span class="stat-n">${esc(s.n)}</span>
+    <span class="stat-k">${esc(s.label)}</span>${
+      s.note ? `<span class="stat-note">${esc(s.note)}</span>` : ''
+    }</li>`
+    )
+    .join('');
+  return cells ? `<ul class="stats">${cells}</ul>` : '';
+}
+
+/**
+ * What a screen is currently narrowed to, each with the way back out. A
+ * filter you cannot see is a filter you will misread the numbers under.
+ */
+export function chips(items) {
+  if (!items || !items.length) return '';
+  const out = items
+    .map(
+      (c) => `<li class="chip"><span class="chip-k">${esc(c.kind)}</span>
+    <span class="chip-v">${esc(c.label)}</span><a class="chip-x" href="${esc(c.href)}"
+      aria-label="Remove the ${esc(c.kind)} filter">&times;</a></li>`
+    )
+    .join('');
+  return `<ul class="chips">${out}</ul>`;
 }
 
 export function pager(prevHref, nextHref) {

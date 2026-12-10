@@ -37,13 +37,24 @@ import { resolveDomain } from './domains.js';
 import { capabilityAllowed, describeCapability } from './capabilities.js';
 import { createEverywhere, moveLink } from './linkmove.js';
 import {
+  CHANNEL_LABELS,
+  channelOf,
+  csvOf,
   DEVICE_LABELS,
   deleteHits,
+  FACET_BY_KEY,
+  FACETS,
+  facetLabel,
+  filtered,
   hitPolicy,
   listHits,
+  matches,
+  NONE,
+  parseFilter,
   slotLabel,
   summarize,
   TABLE_ROWS,
+  TABLE_SIZES,
   whereFrom,
   WINDOW,
 } from './hits.js';
@@ -92,6 +103,7 @@ import {
 } from './permissions.js';
 import { getUserByNorm, inviteUser } from './users.js';
 import { normalizeEmail } from './paths.js';
+import { harden } from './security.js';
 import { esc, fmtTime } from './util.js';
 import {
   alert,
@@ -102,10 +114,13 @@ import {
   csrfField,
   field,
   hidden,
+  chips,
+  columnChart,
   icon,
   passwordTip,
   select,
   sharePanel,
+  statRow,
   statusBadges,
   textarea,
 } from './views.js';
@@ -1648,7 +1663,7 @@ ${qrCard(host, link, url, { uploadToken: qrLogoToken, appName: cfg.appName })}
       : '<p class="hint">Nobody has followed this link yet.</p>'
   }
   <div class="actions"><a class="btn secondary" href="${esc(
-    statsHref(host, pathLc)
+    statsLink(host, pathLc)
   )}">Arrivals in detail</a></div>
 </div>
 
@@ -2206,16 +2221,38 @@ async function duplicateSubmit(ctx) {
 
 /* ----------------------------------------------------------- statistics */
 
-/** The spans of history the chart offers, within what the counter keeps. */
+/** The spans of history the counter chart offers. */
 const STAT_DAYS = [7, 30, 90];
 
-function statsHref(host, pathLc, days) {
-  return (
-    '/admin/links/stats?host=' +
-    encodeURIComponent(host) +
-    '&path=' +
-    encodeURIComponent(pathLc) +
-    (days ? '&days=' + days : '')
+/**
+ * A link to this screen with some of the query changed.
+ *
+ * Everything already set is carried over, so narrowing by a country does
+ * not quietly drop the date range, the table size or the span of the chart
+ * above it. A value of null removes that name instead.
+ */
+function statsQuery(from, changes = {}) {
+  const out = new URLSearchParams();
+  for (const [name, value] of from.entries()) {
+    if (value !== '') out.set(name, value);
+  }
+  for (const [name, value] of Object.entries(changes)) {
+    if (value === null || value === undefined || value === '') out.delete(name);
+    else out.set(name, String(value));
+  }
+  return out;
+}
+
+function statsHref(params, changes = {}, { csv = false } = {}) {
+  const q = statsQuery(params, changes).toString();
+  return '/admin/links/stats' + (csv ? '.csv' : '') + (q ? '?' + q : '');
+}
+
+/** The plain link to one link's statistics, for screens that have no query. */
+function statsLink(host, pathLc, days) {
+  return statsHref(
+    new URLSearchParams({ host, path: pathLc }),
+    days ? { days } : {}
   );
 }
 
@@ -2236,9 +2273,80 @@ async function statsSubject(ctx) {
   return { ok: true, host, pathLc, link };
 }
 
-/** One breakdown, with its heading. */
-function panel(title, entries, total, empty) {
-  return `<div><h3>${esc(title)}</h3>${barList(entries, { total, empty })}</div>`;
+/**
+ * Load the window, apply the filter, and say what was done.
+ *
+ * Both the screen and the CSV go through here, so what you export is
+ * exactly what you were looking at.
+ */
+async function statsRows(ctx, host, pathLc) {
+  const policy = hitPolicy(ctx.cfg);
+  if (!policy.enabled) {
+    return { policy, filter: parseFilter(ctx.url.searchParams), all: [], rows: [], more: false };
+  }
+  const log = await listHits(ctx.cfg, host, pathLc);
+  const filter = parseFilter(ctx.url.searchParams);
+  return {
+    policy,
+    filter,
+    all: log.rows,
+    rows: filtered(filter) ? log.rows.filter((r) => matches(r, filter)) : log.rows,
+    more: log.more,
+  };
+}
+
+/**
+ * One breakdown: its heading, its bars, and a link out of every bar.
+ *
+ * Clicking a bar narrows the screen to that value; clicking the one already
+ * chosen widens it again, which is also why it is still drawn.
+ */
+function facetPanel(facet, entries, total, params) {
+  const chosen = params.get(facet.param);
+  const rows = entries.map((e) => {
+    if (e.rest) return e;
+    const value = e.value === '' ? NONE : e.value;
+    const on = chosen !== null && chosen === value;
+    return {
+      ...e,
+      on,
+      href: statsHref(params, { [facet.param]: on ? null : value }),
+      title: on ? 'Stop narrowing to ' + e.label : 'Narrow to ' + e.label,
+    };
+  });
+  return `<div><h3>${esc(facet.title)}</h3>${barList(rows, {
+    total,
+    empty: 'Nothing recorded.',
+  })}</div>`;
+}
+
+/** Everything the screen is narrowed to, each with the way back out. */
+function statsChips(params, filter) {
+  const out = [];
+  for (const facet of FACETS) {
+    const value = filter.picks[facet.key];
+    if (value === undefined) continue;
+    out.push({
+      kind: facet.title,
+      label: value === NONE ? facet.blank : facetLabel(facet, value),
+      href: statsHref(params, { [facet.param]: null }),
+    });
+  }
+  if (filter.from || filter.to) {
+    out.push({
+      kind: 'Dates',
+      label: (filter.from || 'the beginning') + ' to ' + (filter.to || 'now'),
+      href: statsHref(params, { from: null, to: null }),
+    });
+  }
+  if (filter.bots !== 'all') {
+    out.push({
+      kind: 'Crawlers',
+      label: filter.bots === 'only' ? 'Crawlers only' : 'People only',
+      href: statsHref(params, { bots: null }),
+    });
+  }
+  return out;
 }
 
 async function statsPage(ctx) {
@@ -2246,44 +2354,75 @@ async function statsPage(ctx) {
   const found = await statsSubject(ctx);
   if (!found.ok) return found.response;
   const { host, pathLc, link } = found;
+  const params = url.searchParams;
 
-  const asked = Number.parseInt(url.searchParams.get('days'), 10);
+  const asked = Number.parseInt(params.get('days'), 10);
   const days = STAT_DAYS.includes(asked) ? asked : 30;
   const history = await readClickHistory(cfg, host, pathLc, { days });
 
-  const policy = hitPolicy(cfg);
-  const log = policy.enabled ? await listHits(cfg, host, pathLc) : { rows: [], more: false };
-  const rows = log.rows;
+  const { policy, filter, all, rows, more } = await statsRows(ctx, host, pathLc);
+  const narrowed = filtered(filter);
   const sum = summarize(rows);
   const clearToken = await formToken(ctx, 'link.hits.clear');
   const shortUrl = 'https://' + host + '/' + link.path;
   const showIp = policy.ip !== 'none';
+  const wantRows = Number.parseInt(params.get('rows'), 10);
+  const tableRows = TABLE_SIZES.includes(wantRows) ? wantRows : TABLE_ROWS;
+
+  const cell = (facet, value, text) => {
+    const shown = text === undefined ? facetLabel(facet, value) : text;
+    if (!shown || shown === facet.blank) return '—';
+    return `<a href="${esc(
+      statsHref(params, { [facet.param]: value === '' ? NONE : value })
+    )}">${esc(shown)}</a>`;
+  };
+  const byKey = (key) => FACET_BY_KEY.get(key);
 
   const table = rows
-    .slice(0, TABLE_ROWS)
+    .slice(0, tableRows)
     .map(
       (r) => `<tr>
       <td class="num">${esc(fmtTime(r.t))}</td>
-      <td>${esc(whereFrom(r) || '—')}${
-        r.x ? ' <span class="badge ro">bot</span>' : ''
-      }</td>
-      <td>${esc(r.n || '—')}</td>
-      <td>${esc([DEVICE_LABELS[r.d] || r.d, r.b].filter(Boolean).join(' · ') || '—')}</td>
-      <td>${esc(r.f || 'direct')}</td>
+      <td>${cell(byKey('country'), r.c || '')}${
+        whereFrom(r) ? `<span class="sub-cell">${esc(whereFrom(r))}</span>` : ''
+      }${r.x ? ' <span class="badge ro">crawler</span>' : ''}</td>
+      <td>${esc(r.n || '—')}${r.o ? `<span class="sub-cell">${esc(r.o)}</span>` : ''}</td>
+      <td>${esc(
+        [DEVICE_LABELS[r.d] || r.d, r.p, r.b].filter(Boolean).join(' · ') || '—'
+      )}${r.l ? `<span class="sub-cell">${esc(r.l)}</span>` : ''}</td>
+      <td>${cell(byKey('referrer'), r.f || '', r.f || 'Direct')}<span class="sub-cell">${esc(
+        CHANNEL_LABELS[channelOf(r.f)]
+      )}</span></td>
       <td>${esc(slotLabel(r.s))}</td>
-      ${showIp ? `<td class="num">${esc(r.i || '—')}</td>` : ''}
+      ${showIp ? `<td class="num">${cell(byKey('visitor'), r.i || '')}</td>` : ''}
     </tr>`
     )
     .join('');
 
   // What the screen is actually describing, said once rather than implied.
-  const windowNote = log.more
-    ? `The most recent ${WINDOW} arrivals still on record.`
-    : rows.length
-      ? `Every arrival still on record: ${rows.length}, kept for ${policy.retentionDays} day${
-          policy.retentionDays === 1 ? '' : 's'
-        }.`
-      : '';
+  const windowNote = more
+    ? `The most recent ${WINDOW} arrivals still on record; anything older is not read here.`
+    : `Every arrival still on record: ${all.length}, kept for ${policy.retentionDays} day${
+        policy.retentionDays === 1 ? '' : 's'
+      }.`;
+
+  const glance = statRow([
+    { n: sum.total, label: narrowed ? 'Arrivals shown' : 'Arrivals', note: narrowed ? 'of ' + all.length : '' },
+    {
+      n: sum.people,
+      label: 'Likely people',
+      note: sum.bots ? sum.bots + ' crawler or unfurl' : 'no crawlers',
+    },
+    // Only answerable where an address or a pseudonym is kept: with nothing
+    // to tell two arrivals apart by, "how many people" has no answer, and a
+    // zero there would be a different claim from "cannot be known".
+    showIp ? { n: sum.visitors, label: 'Distinct visitors', note: 'by recorded address' } : null,
+    { n: sum.facets.country.filter((e) => !e.rest).length, label: 'Countries' },
+    sum.busiestDay ? { n: sum.busiestDay.n, label: 'Busiest day', note: sum.busiestDay.label } : null,
+    sum.busiestHour ? { n: sum.busiestHour.n, label: 'Busiest hour', note: sum.busiestHour.label } : null,
+    { n: fmtTime(sum.last), label: 'Most recent' },
+    { n: fmtTime(sum.first), label: 'Oldest shown' },
+  ]);
 
   const body = `
 ${flashFrom(url)}
@@ -2295,15 +2434,17 @@ ${flashFrom(url)}
   )}">Edit this link</a></p>
 
 <div class="card">
-  <h2>Over time</h2>
+  <h2>How often it is followed</h2>
   <p class="hint">${esc(history.total)} or more in total${
     history.lastAt ? ', last one ' + esc(fmtTime(history.lastAt)) : ''
-  }. Arrivals at the same moment can overwrite one another in the counter, so the total is a floor rather than an exact figure.</p>
+  }. This is the counter, which every installation keeps: arrivals at the same moment can overwrite one another in it, so the total is a floor rather than an exact figure.</p>
   ${clickChart(history.series)}
   <div class="actions tight">${STAT_DAYS.map((n) =>
     n === days
       ? `<span class="btn secondary small current" aria-current="page">${esc(n)} days</span>`
-      : `<a class="btn secondary small" href="${esc(statsHref(host, pathLc, n))}">${esc(n)} days</a>`
+      : `<a class="btn secondary small" href="${esc(
+          statsHref(params, { days: n })
+        )}">${esc(n)} days</a>`
   ).join('')}</div>
 </div>
 
@@ -2311,7 +2452,7 @@ ${
   !policy.enabled
     ? `<div class="card">
   <h2>Each arrival</h2>
-  <p class="hint">Records of individual arrivals are switched off, so the count above is all there is. Turning them on starts recording when somebody followed this link, roughly where from, and what they were using.${
+  <p class="hint">Records of individual arrivals are switched off, so the count above is all there is. Turning them on starts recording when somebody followed this link, roughly where from, how they got here and what they were using — and lets this screen be narrowed by any of it.${
     ctx.isAdmin ? ' It is a setting for the whole installation.' : ''
   }</p>
   ${
@@ -2320,7 +2461,7 @@ ${
       : '<p class="note">An administrator can turn it on in Settings.</p>'
   }
 </div>`
-    : !rows.length
+    : !all.length
       ? `<div class="card">
   <h2>Each arrival</h2>
   <p class="hint">Nothing recorded yet. Records started when the setting was turned on and are kept for ${esc(
@@ -2328,33 +2469,108 @@ ${
   )} day${policy.retentionDays === 1 ? '' : 's'}, so a link followed before then, or longer ago than that, has nothing here.</p>
 </div>`
       : `<div class="card">
-  <h2>Where they came from</h2>
+  <h2>Narrow it down</h2>
   <p class="hint">${esc(windowNote)}${
           sum.bots
-            ? ` ${esc(sum.bots)} of them look like a crawler or a chat client unfurling the link rather than a person.`
+            ? ` ${esc(sum.bots)} of the arrivals shown look like a crawler or a chat client unfurling the link rather than a person.`
             : ''
-        }</p>
+        } A filter narrows that window rather than reaching past it. Every bar below is a link: follow one to narrow by it, follow it again to widen back out.</p>
+  ${chips(statsChips(params, filter))}
+  <form method="get" action="/admin/links/stats">
+    ${hidden('host', host)}${hidden('path', pathLc)}${
+          days === 30 ? '' : hidden('days', String(days))
+        }${tableRows === TABLE_ROWS ? '' : hidden('rows', String(tableRows))}
+    ${FACETS.filter((f) => filter.picks[f.key] !== undefined)
+      .map((f) => hidden(f.param, filter.picks[f.key]))
+      .join('')}
+    <div class="filters">
+      ${field({ name: 'from', label: 'From (UTC)', type: 'date', value: filter.from })}
+      ${field({ name: 'to', label: 'To (UTC)', type: 'date', value: filter.to })}
+      ${select({
+        name: 'bots',
+        label: 'Crawlers and unfurls',
+        value: filter.bots,
+        options: [
+          { value: 'all', label: 'Include them' },
+          { value: 'none', label: 'Leave them out' },
+          { value: 'only', label: 'Only them' },
+        ],
+      })}
+      <div class="actions">
+        <button type="submit" class="secondary">Apply</button>
+        ${
+          narrowed
+            ? `<a class="btn secondary" href="${esc(
+                statsLink(host, pathLc, days === 30 ? 0 : days)
+              )}">Clear</a>`
+            : ''
+        }
+      </div>
+    </div>
+  </form>
+</div>
+
+<div class="card">
+  <h2>At a glance</h2>
+  ${glance}
+  ${clickChart(sum.days)}
   <div class="panels">
-    ${panel('Country', sum.countries, sum.total, 'No country recorded.')}
-    ${panel('Place', sum.places, sum.total, 'No finer location is available on this plan.')}
-    ${panel('Referring site', sum.referrers, sum.total, 'Not recorded.')}
-    ${panel('Network', sum.networks, sum.total, 'No network recorded.')}
+    <div><h3>Hour of the day (UTC)</h3>${columnChart(sum.hours, {
+      caption: 'Midnight to 23:00, UTC',
+      empty: 'Nothing recorded.',
+    })}</div>
+    <div><h3>Day of the week</h3>${columnChart(sum.weekdays, {
+      caption: 'Sunday to Saturday',
+      empty: 'Nothing recorded.',
+    })}</div>
+  </div>
+</div>
+
+<div class="card">
+  <h2>Where they came from</h2>
+  <div class="panels">
+    ${facetPanel(byKey('country'), sum.facets.country, sum.total, params)}
+    ${facetPanel(byKey('place'), sum.facets.place, sum.total, params)}
+    ${facetPanel(byKey('continent'), sum.facets.continent, sum.total, params)}
+    ${facetPanel(byKey('network'), sum.facets.network, sum.total, params)}
+    ${facetPanel(byKey('edge'), sum.facets.edge, sum.total, params)}
+  </div>
+</div>
+
+<div class="card">
+  <h2>How they got here</h2>
+  <div class="panels">
+    ${facetPanel(byKey('channel'), sum.facets.channel, sum.total, params)}
+    ${facetPanel(byKey('referrer'), sum.facets.referrer, sum.total, params)}
   </div>
 </div>
 
 <div class="card">
   <h2>What they used</h2>
   <div class="panels">
-    ${panel('Device', sum.devices, sum.total, 'Not recorded.')}
-    ${panel('Browser', sum.browsers, sum.total, 'Not recorded.')}
-    ${panel('Destination served', sum.slots, sum.total, 'Nothing recorded.')}
+    ${facetPanel(byKey('device'), sum.facets.device, sum.total, params)}
+    ${facetPanel(byKey('platform'), sum.facets.platform, sum.total, params)}
+    ${facetPanel(byKey('browser'), sum.facets.browser, sum.total, params)}
+    ${facetPanel(byKey('language'), sum.facets.language, sum.total, params)}
   </div>
 </div>
 
 <div class="card">
-  <h2>Recent arrivals</h2>
+  <h2>What they were served</h2>
+  <div class="panels">
+    ${facetPanel(byKey('slot'), sum.facets.slot, sum.total, params)}
+    ${
+      showIp
+        ? facetPanel(byKey('visitor'), sum.facets.visitor, sum.total, params)
+        : `<div><h3>Visitor</h3><p class="note">No address is recorded, so one visitor arriving twice cannot be told from two arriving once.</p></div>`
+    }
+  </div>
+</div>
+
+<div class="card">
+  <h2>Arrivals</h2>
   <p class="hint">Newest first${
-          rows.length > TABLE_ROWS ? `, the latest ${TABLE_ROWS} of ${rows.length}` : ''
+          rows.length > tableRows ? `, the latest ${tableRows} of ${rows.length}` : ''
         }. Times are UTC.${
           showIp
             ? ' Addresses are recorded ' +
@@ -2366,14 +2582,27 @@ ${
             : ''
         }</p>
   <div class="tablewrap"><table class="cards-sm"><thead><tr>
-    <th>When</th><th>Where</th><th>Network</th><th>Device</th><th>Came from</th><th>Destination</th>
-    ${showIp ? '<th>Address</th>' : ''}
+    <th>When</th><th>Where</th><th>Network</th><th>Device</th><th>Came from</th><th>Served</th>
+    ${showIp ? '<th>Visitor</th>' : ''}
   </tr></thead><tbody>${table}</tbody></table></div>
+  <div class="actions">
+    ${TABLE_SIZES.map((n) =>
+      n === tableRows
+        ? `<span class="btn secondary small current" aria-current="page">${esc(n)} rows</span>`
+        : `<a class="btn secondary small" href="${esc(
+            statsHref(params, { rows: n === TABLE_ROWS ? null : n })
+          )}">${esc(n)} rows</a>`
+    ).join('')}
+    <a class="btn secondary small" href="${esc(
+      statsHref(params, {}, { csv: true })
+    )}">Download as CSV</a>
+  </div>
+  <p class="note">The CSV holds every arrival this screen is showing, not just the rows in the table, and the same columns plus the ones there is no room for here.</p>
 </div>
 
 <div class="card">
   <h2>Delete these records</h2>
-  <p class="hint">Removes the arrivals recorded for this link and leaves the counter alone. They also go on their own when the retention period runs out, and when the link itself is deleted.</p>
+  <p class="hint">Removes every arrival recorded for this link, whatever this screen is narrowed to, and leaves the counter alone. They also go on their own when the retention period runs out, and when the link itself is deleted.</p>
   <form method="post" action="/admin/links/stats/clear" data-confirm="Delete the arrival records for ${esc(
     host
   )}/${esc(link.path)}?">
@@ -2384,6 +2613,38 @@ ${
 }`;
 
   return adminPage(ctx, { title: link.path + ' - arrivals', nav: 'links', body });
+}
+
+/**
+ * The same window and the same filter, as a file.
+ *
+ * It is the screen's own rows rather than a fresh query, so what comes down
+ * is what was on the screen. See csvCell for why each cell is quoted the
+ * way it is.
+ */
+async function statsCsv(ctx) {
+  const found = await statsSubject(ctx);
+  if (!found.ok) return found.response;
+  const { host, pathLc, link } = found;
+
+  const { policy, rows } = await statsRows(ctx, host, pathLc);
+  const file = csvOf(rows, { address: policy.ip !== 'none' });
+  const name =
+    (host + '-' + link.pathLc).replace(/[^A-Za-z0-9._-]+/g, '-') +
+    '-arrivals-' +
+    new Date().toISOString().slice(0, 10) +
+    '.csv';
+
+  return harden(
+    new Response(file, {
+      headers: {
+        'Content-Type': 'text/csv; charset=utf-8',
+        // Downloaded, never rendered: the cells are other people's text.
+        'Content-Disposition': 'attachment; filename="' + name + '"',
+        'Cache-Control': 'no-store',
+      },
+    })
+  );
 }
 
 /** Remove the arrival records for one link, on request. */
@@ -2412,7 +2673,10 @@ async function statsClear(ctx) {
       detail: { deleted: gone.deleted, more: gone.more },
     })
   );
-  return back(statsHref(host, pathLc), gone.more ? 'hits.cleared.partial' : 'hits.cleared');
+  return back(
+    statsLink(host, pathLc),
+    gone.more ? 'hits.cleared.partial' : 'hits.cleared'
+  );
 }
 
 export async function adminLinks(ctx, path) {
@@ -2425,6 +2689,7 @@ export async function adminLinks(ctx, path) {
   if (path === '/admin/links/duplicate' && method === 'POST') return duplicateSubmit(ctx);
   if (path === '/admin/links/qr') return qrSvg(ctx);
   if (path === '/admin/links/stats') return statsPage(ctx);
+  if (path === '/admin/links/stats.csv') return statsCsv(ctx);
   if (path === '/admin/links/stats/clear' && method === 'POST') return statsClear(ctx);
   if (path === '/admin/links/password' && method === 'POST') return passwordSubmit(ctx);
   if (path === '/admin/links/qrlogo' && method === 'POST') return qrLogoSubmit(ctx);

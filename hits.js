@@ -2,15 +2,21 @@
  * hits.js - one record per arrival, and the statistics read from them.
  *
  * `cnt:<host>:<pathLc>` answers "how many". This answers "when, and from
- * roughly where, on what, and which destination replied" - the questions a
- * count cannot. Each arrival is its own key, so unlike the counter there is
- * nothing to lose to a simultaneous write: KV's one-write-per-second ceiling
- * is per key, and no two arrivals share one.
+ * roughly where, on what, through what, and which destination replied" - the
+ * questions a count cannot. Each arrival is its own key, so unlike the
+ * counter there is nothing to lose to a simultaneous write: KV's
+ * one-write-per-second ceiling is per key, and no two arrivals share one.
  *
  * Keys are `hit:<host>:<pathLc>:<invTs>:<rand>`, the same inverted-timestamp
  * trick the audit log uses, so a prefix listing comes back newest first. The
  * row the screen shows is in the key's metadata as well as in the record, so
- * one list call renders a page instead of one read per arrival.
+ * a few list calls render a page instead of one read per arrival.
+ *
+ * Reading, filtering and summarising all happen here; the screen only
+ * decides what to put where. A facet (see FACETS) is one dimension: how to
+ * read it off a row, what to call it, and what to call a row that has none.
+ * The same table drives the breakdown panels, the drill-down links, the
+ * filter chips and the CSV, so a dimension is added in one place.
  *
  * On what is kept
  * ---------------
@@ -19,10 +25,12 @@
  * identify a person in the sense data-protection law means, so the default
  * is the quiet one - no address at all - and an installation that wants more
  * says so explicitly and picks how long it is kept. Nothing here stores the
- * raw user agent or the path a visitor came from: the browser and the
- * referring site are derived and the originals are dropped, because the
- * derived form answers the question and the original says more about a
- * person than the question asked.
+ * raw user agent, the full Accept-Language header or the page a visitor came
+ * from: the browser, the system, the language and the referring site are
+ * derived and the originals are dropped, because the derived form answers
+ * the question and the original says more about a person than the question
+ * asked. Co-ordinates and postal codes are not recorded at all, on any plan
+ * that offers them, for the same reason.
  *
  * Whether any of this may be collected at all, on what basis, with what
  * notice and for how long, is a decision for whoever is accountable for the
@@ -54,24 +62,55 @@ export const DEVICE_LABELS = {
   tabletIos: 'iPad',
 };
 
+export const CONTINENT_LABELS = {
+  AF: 'Africa',
+  AN: 'Antarctica',
+  AS: 'Asia',
+  EU: 'Europe',
+  NA: 'North America',
+  OC: 'Oceania',
+  SA: 'South America',
+};
+
+/** How a visitor reached the link, one step above the referring site. */
+export const CHANNEL_LABELS = {
+  direct: 'Direct, or kept private',
+  search: 'Search',
+  social: 'Social',
+  email: 'Email',
+  chat: 'Chat and messaging',
+  other: 'Another site',
+};
+
 /** Longest retention the screen will accept, in days. */
 export const MAX_RETENTION_DAYS = 365;
+
+/** Keys per list call, and how many calls one screen may make. */
+export const PAGE_KEYS = 1000;
+export const MAX_PAGES = 3;
 
 /**
  * How many arrivals one screen covers.
  *
  * A KV list returns the keys and their metadata in one operation, so this is
- * one call rather than a read per row; the ceiling is there so the summary
- * describes a bounded, stated window rather than however much history
- * happens to exist.
+ * a few calls rather than a read per row; the ceiling is there so the
+ * summary describes a bounded, stated window rather than however much
+ * history happens to exist. Filters narrow this window - they do not reach
+ * past it, and the screen says so.
  */
-export const WINDOW = 500;
+export const WINDOW = PAGE_KEYS * MAX_PAGES;
 
 /** How many rows the table itself shows, newest first. */
 export const TABLE_ROWS = 100;
 
+/** What the table will stretch to when asked. */
+export const TABLE_SIZES = [100, 250, 1000];
+
 /** How many keys one delete pass removes; see purgeAudit for the reasoning. */
 export const DELETE_LIMIT = 400;
+
+/** The value that stands for "this dimension was not recorded" in a filter. */
+export const NONE = '-';
 
 /** The settings this module reads, with the quiet defaults filled in. */
 export function hitPolicy(cfg) {
@@ -83,11 +122,13 @@ export function hitPolicy(cfg) {
       Number.isFinite(days) && days >= 1 ? Math.min(MAX_RETENTION_DAYS, Math.floor(days)) : 30,
     ip: IP_MODES.includes(raw.ip) ? raw.ip : 'none',
     // Both default on: they say nothing about an individual once derived,
-    // and they are the two breakdowns the screen is for.
+    // and they are most of what the screen is for.
     referrer: raw.referrer !== false,
     client: raw.client !== false,
   };
 }
+
+/* ------------------------------------------------------------ derivations */
 
 /**
  * Drop the part of an address that names the household rather than the
@@ -132,6 +173,55 @@ export function referrerHost(raw) {
   }
 }
 
+const SEARCH_HOST =
+  /^(www\.|search\.|m\.)?(google|bing|duckduckgo|yahoo|yandex|baidu|ecosia|qwant|startpage|searx|brave|naver|seznam|ask|aol)\./;
+const SOCIAL_HOST = new Set([
+  't.co', 'twitter.com', 'x.com', 'facebook.com', 'm.facebook.com', 'l.facebook.com',
+  'lm.facebook.com', 'linkedin.com', 'www.linkedin.com', 'lnkd.in', 'instagram.com',
+  'l.instagram.com', 'reddit.com', 'www.reddit.com', 'out.reddit.com', 'youtube.com',
+  'www.youtube.com', 'youtu.be', 'pinterest.com', 'tiktok.com', 'www.tiktok.com',
+  'bsky.app', 'threads.net', 'mastodon.social', 'vk.com', 'news.ycombinator.com',
+  'medium.com', 'substack.com', 'quora.com', 'tumblr.com', 'weibo.com',
+]);
+const CHAT_HOST = new Set([
+  'slack.com', 'app.slack.com', 'files.slack.com', 'teams.microsoft.com',
+  'teams.live.com', 'statics.teams.cdn.office.net', 'discord.com', 'discordapp.com',
+  'ptb.discord.com', 'web.whatsapp.com', 'wa.me', 'api.whatsapp.com', 't.me',
+  'telegram.org', 'web.telegram.org', 'chat.google.com', 'signal.org', 'webex.com',
+  'zoom.us', 'line.me', 'messenger.com', 'www.messenger.com',
+]);
+const MAIL_HOST = new Set([
+  'mail.google.com', 'outlook.live.com', 'outlook.office.com', 'outlook.office365.com',
+  'outlook.com', 'mail.yahoo.com', 'mail.proton.me', 'mail.protonmail.com', 'mail.aol.com',
+  'mail.zoho.com', 'mail.yandex.com', 'webmail.gandi.net', 'roundcube.net', 'mail.qq.com',
+  'e.mail.ru', 'superhuman.com', 'app.hey.com',
+]);
+
+/**
+ * Which kind of place a visitor came through.
+ *
+ * A label for a chart, not an identification: the lists below are the hosts
+ * that actually turn up, and anything unrecognised is "Another site" rather
+ * than a guess. A link shared in a native app usually arrives with no
+ * referrer at all, which is why "Direct" says "or kept private" - it is the
+ * absence of a referrer, not evidence that the address was typed.
+ */
+export function channelOf(host) {
+  const value = String(host || '').toLowerCase();
+  if (!value) return 'direct';
+  if (SEARCH_HOST.test(value)) return 'search';
+  if (SOCIAL_HOST.has(value)) return 'social';
+  if (CHAT_HOST.has(value)) return 'chat';
+  if (MAIL_HOST.has(value)) return 'email';
+  // The long tail of each is a subdomain of the same handful of sites.
+  if (/(^|\.)(facebook|linkedin|instagram|reddit|youtube|pinterest|tiktok|twitter)\.[a-z.]+$/.test(value)) {
+    return 'social';
+  }
+  if (/(^|\.)(slack|discord|whatsapp|telegram)\.[a-z.]+$/.test(value)) return 'chat';
+  if (/^(mail|webmail|email|mx)\./.test(value)) return 'email';
+  return 'other';
+}
+
 /**
  * Which browser, from what it says it is.
  *
@@ -153,6 +243,77 @@ export function browserClass(ua) {
   return 'Other';
 }
 
+/**
+ * Which system it is running on. Same rules as browserClass, and the same
+ * order problem: Android and ChromeOS both say Linux, and an iPhone says it
+ * is like a Mac.
+ */
+export function platformClass(ua) {
+  const value = String(ua || '');
+  if (!value) return '';
+  if (/\bWindows NT\b|\bWindows Phone\b/.test(value)) return 'Windows';
+  if (/\bAndroid\b/.test(value)) return 'Android';
+  if (/\b(iPhone|iPad|iPod)\b/.test(value)) return 'iOS';
+  if (/\bCrOS\b/.test(value)) return 'ChromeOS';
+  if (/\bMac OS X\b|\bMacintosh\b/.test(value)) return 'macOS';
+  if (/\bLinux\b|\bX11\b/.test(value)) return 'Linux';
+  return 'Other';
+}
+
+/**
+ * The language the browser asked for, first choice only and without the
+ * quality values. The full header is a fingerprint; the first tag is the
+ * answer to "what should this page have been written in".
+ */
+export function languageOf(request) {
+  const raw = String(request.headers.get('Accept-Language') || '').trim();
+  if (!raw) return '';
+  const first = raw.split(',')[0].split(';')[0].trim().toLowerCase();
+  return /^[a-z]{2,3}(-[a-z0-9]{2,8})*$/.test(first) ? first.slice(0, 12) : '';
+}
+
+/**
+ * A country code or language tag said in words.
+ *
+ * Intl is in the runtime, so there is no 250-row table to keep in step with
+ * the world. Where the runtime was built without the data, the code itself
+ * is shown, which is still the truth.
+ */
+const named = new Map();
+function displayName(kind, code) {
+  const value = String(code || '').trim();
+  if (!value) return '';
+  const at = kind + ':' + value;
+  if (named.has(at)) return named.get(at);
+  let out = value;
+  try {
+    const got = new Intl.DisplayNames(['en'], { type: kind }).of(
+      kind === 'region' ? value.toUpperCase() : value
+    );
+    if (got && got !== value) out = got;
+  } catch {
+    /* no ICU data for this type: the code says it well enough */
+  }
+  named.set(at, out);
+  return out;
+}
+
+export function countryName(code) {
+  const value = String(code || '').toUpperCase();
+  // Cloudflare's own two: not countries, and Intl would not know them.
+  if (value === 'T1') return 'Tor exit node';
+  if (value === 'XX') return 'Unknown';
+  if (!/^[A-Z]{2}$/.test(value)) return value;
+  return displayName('region', value);
+}
+
+export function languageName(tag) {
+  const value = String(tag || '');
+  if (!value) return '';
+  const said = displayName('language', value);
+  return said === value ? value : said + ' (' + value + ')';
+}
+
 /** The address to store, in the form the setting asks for. */
 export async function storedIp(cfg, policy, ip) {
   if (!ip || policy.ip === 'none') return '';
@@ -160,6 +321,23 @@ export async function storedIp(cfg, policy, ip) {
   if (policy.ip === 'hashed') return pseudonym(cfg, ip);
   return String(ip).slice(0, 64);
 }
+
+/**
+ * Where an arrival came from, as finely as the record knows: a city and a
+ * region when Cloudflare supplied them, otherwise nothing - the country has
+ * a column of its own.
+ */
+export function whereFrom(row) {
+  return [row.y, row.g].filter(Boolean).join(', ');
+}
+
+/** The destination slot that answered, named as the editor names it. */
+export function slotLabel(slot) {
+  if (slot === 'default' || !slot) return 'Main destination';
+  return SLOT_LABELS[slot] || String(slot);
+}
+
+/* -------------------------------------------------------------- recording */
 
 /**
  * Record one arrival. Never throws: a statistic must not be able to break a
@@ -177,13 +355,17 @@ export async function recordHit(cfg, { host, pathLc, request, ip, slot = 'defaul
     const hit = {
       t: ts,
       c: geo.country || '',
+      e: geo.continent || '',
       y: policy.client ? String(geo.city || '').slice(0, 60) : '',
       g: policy.client ? String(geo.region || '').slice(0, 60) : '',
       n: String(geo.asOrganization || '').slice(0, 60),
+      a: geo.asn || 0,
       o: geo.colo || '',
       s: slot,
       d: policy.client ? deviceClass(request) : '',
+      p: policy.client ? platformClass(ua) : '',
       b: policy.client ? browserClass(ua) : '',
+      l: policy.client ? languageOf(request) : '',
       f: policy.referrer ? referrerHost(request.headers.get('Referer')) : '',
       i: await storedIp(cfg, policy, ip),
       k: policy.ip,
@@ -207,70 +389,298 @@ export async function recordHit(cfg, { host, pathLc, request, ip, slot = 'defaul
 /**
  * The most recent arrivals for one link, newest first.
  *
- * One list call: the rows ride along in the keys' metadata. A key whose
- * metadata is missing is skipped rather than read - it would be one row out
- * of a page, and a read per row is the cost this design exists to avoid.
+ * The rows ride along in the keys' metadata, so this is a handful of list
+ * calls rather than thousands of reads. A key whose metadata is missing is
+ * skipped rather than read - it would be one row out of a page, and a read
+ * per row is the cost this design exists to avoid.
  */
 export async function listHits(cfg, host, pathLc, { limit = WINDOW } = {}) {
-  const page = await cfg.store.listPage(K.hitPrefix(host, pathLc), {
-    limit: Math.max(1, Math.min(1000, limit)),
-  });
-  const rows = page.keys.map((k) => k.metadata).filter((m) => m && typeof m === 'object');
-  return { rows, done: page.done, more: !page.done };
+  const want = Math.max(1, Math.min(WINDOW, limit));
+  const rows = [];
+  let cursor;
+  let done = false;
+  for (let page = 0; page < MAX_PAGES; page++) {
+    const got = await cfg.store.listPage(K.hitPrefix(host, pathLc), { cursor, limit: PAGE_KEYS });
+    for (const key of got.keys) {
+      if (key.metadata && typeof key.metadata === 'object') rows.push(key.metadata);
+    }
+    cursor = got.cursor;
+    done = got.done || !cursor;
+    if (done || rows.length >= want) break;
+  }
+  return { rows: rows.slice(0, want), done, more: !done || rows.length > want };
 }
 
-/** Count one key per row, biggest first, and keep the top few. */
-function tally(rows, pick, { top = 8, blank = null } = {}) {
+/* ------------------------------------------------------- facets and filter */
+
+/**
+ * Every dimension the screen can break down, drill into and filter by.
+ *
+ * `of` reads the stored value, which is what a filter compares and what a
+ * drill-down link carries; `name` turns that into something to read. A row
+ * with nothing for a facet reads as '' and is filtered for with NONE.
+ */
+export const FACETS = [
+  { key: 'country', param: 'c', title: 'Country', blank: 'Unknown',
+    of: (r) => r.c || '', name: countryName },
+  { key: 'place', param: 'y', title: 'City and region', blank: 'Not recorded',
+    of: whereFrom, name: (v) => v },
+  { key: 'continent', param: 'e', title: 'Continent', blank: 'Unknown',
+    of: (r) => r.e || '', name: (v) => CONTINENT_LABELS[v] || v },
+  { key: 'channel', param: 'h', title: 'How they arrived', blank: 'Unknown',
+    of: (r) => channelOf(r.f), name: (v) => CHANNEL_LABELS[v] || v },
+  { key: 'referrer', param: 'f', title: 'Referring site', blank: 'Direct, or kept private',
+    of: (r) => r.f || '', name: (v) => v },
+  { key: 'network', param: 'n', title: 'Network', blank: 'Not recorded',
+    of: (r) => r.n || '', name: (v) => v },
+  { key: 'device', param: 'd', title: 'Device', blank: 'Not recorded',
+    of: (r) => r.d || '', name: (v) => DEVICE_LABELS[v] || v },
+  { key: 'platform', param: 'p', title: 'Operating system', blank: 'Not recorded',
+    of: (r) => r.p || '', name: (v) => v },
+  { key: 'browser', param: 'b', title: 'Browser', blank: 'Not recorded',
+    of: (r) => r.b || '', name: (v) => v },
+  { key: 'language', param: 'l', title: 'Language', blank: 'Not recorded',
+    of: (r) => r.l || '', name: languageName },
+  { key: 'slot', param: 's', title: 'Destination served', blank: 'Main destination',
+    of: (r) => r.s || '', name: slotLabel },
+  { key: 'edge', param: 'o', title: 'Edge location', blank: 'Unknown',
+    of: (r) => r.o || '', name: (v) => v },
+  { key: 'visitor', param: 'i', title: 'Visitor', blank: 'Not recorded',
+    of: (r) => r.i || '', name: (v) => v },
+];
+
+export const FACET_BY_KEY = new Map(FACETS.map((f) => [f.key, f]));
+
+/** How a facet value reads on a screen, including the one that is absent. */
+export function facetLabel(facet, value) {
+  if (value === '' || value === null || value === undefined) return facet.blank;
+  return facet.name(value) || value;
+}
+
+/** The UTC day an arrival belongs to, as `YYYY-MM-DD`. */
+export function dayOf(ts) {
+  if (!ts) return '';
+  return new Date(ts * 1000).toISOString().slice(0, 10);
+}
+
+function validDay(raw) {
+  const value = String(raw || '').trim();
+  return /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : '';
+}
+
+export const BOT_MODES = ['all', 'none', 'only'];
+
+/**
+ * Read a filter off a query string. Everything is optional, every value is
+ * bounded, and anything unrecognised is simply not a filter.
+ */
+export function parseFilter(params) {
+  const picks = {};
+  for (const facet of FACETS) {
+    const raw = params.get(facet.param);
+    if (raw === null || raw === '') continue;
+    picks[facet.key] = String(raw).slice(0, 120);
+  }
+  const bots = String(params.get('bots') || 'all');
+  let from = validDay(params.get('from'));
+  let to = validDay(params.get('to'));
+  // A range typed backwards is a range, not an empty screen.
+  if (from && to && from > to) [from, to] = [to, from];
+  return {
+    picks,
+    bots: BOT_MODES.includes(bots) ? bots : 'all',
+    from,
+    to,
+  };
+}
+
+/** Is this filter asking for anything at all? */
+export function filtered(filter) {
+  return (
+    Object.keys(filter.picks).length > 0 ||
+    filter.bots !== 'all' ||
+    !!filter.from ||
+    !!filter.to
+  );
+}
+
+/** Does one arrival belong on a filtered screen? */
+export function matches(row, filter) {
+  if (filter.bots === 'only' && !row.x) return false;
+  if (filter.bots === 'none' && row.x) return false;
+  if (filter.from || filter.to) {
+    const day = dayOf(row.t);
+    if (filter.from && day < filter.from) return false;
+    if (filter.to && day > filter.to) return false;
+  }
+  for (const facet of FACETS) {
+    const want = filter.picks[facet.key];
+    if (want === undefined) continue;
+    const have = facet.of(row) || '';
+    if (want === NONE ? have !== '' : have !== want) return false;
+  }
+  return true;
+}
+
+/* ------------------------------------------------------------ summarising */
+
+/** Count one facet across the rows, biggest first, and keep the top few. */
+function tally(rows, facet, { top = 8 } = {}) {
   const counts = new Map();
   for (const row of rows) {
-    const raw = pick(row);
-    const key = raw === undefined || raw === null || raw === '' ? blank : String(raw);
-    if (key === null) continue;
-    counts.set(key, (counts.get(key) || 0) + 1);
+    const value = facet.of(row) || '';
+    counts.set(value, (counts.get(value) || 0) + 1);
   }
   const all = [...counts.entries()]
-    .map(([label, n]) => ({ label, n }))
+    .map(([value, n]) => ({ value, label: facetLabel(facet, value), n }))
     .sort((a, b) => b.n - a.n || a.label.localeCompare(b.label));
   if (all.length <= top) return all;
   const rest = all.slice(top).reduce((sum, e) => sum + e.n, 0);
-  return all.slice(0, top).concat([{ label: 'Everything else', n: rest, rest: true }]);
+  return all.slice(0, top).concat([
+    { value: null, label: 'Everything else (' + (all.length - top) + ' more)', n: rest, rest: true },
+  ]);
 }
 
-/**
- * Where an arrival came from, as finely as the record knows: a city and a
- * region when Cloudflare supplied them, otherwise the country code on its
- * own, which it always supplies.
- */
-export function whereFrom(row) {
-  const parts = [row.y, row.g].filter(Boolean);
-  const where = parts.length ? parts.join(', ') : '';
-  if (row.c && where) return where + ' (' + row.c + ')';
-  return where || row.c || '';
+/** Arrivals per day, with the quiet days left in so the shape is honest. */
+export function byDay(rows) {
+  if (!rows.length) return [];
+  const counts = new Map();
+  for (const row of rows) {
+    const day = dayOf(row.t);
+    if (day) counts.set(day, (counts.get(day) || 0) + 1);
+  }
+  const days = [...counts.keys()].sort();
+  if (!days.length) return [];
+  const out = [];
+  const at = new Date(days[0] + 'T00:00:00Z');
+  const end = new Date(days[days.length - 1] + 'T00:00:00Z');
+  // A long window with one arrival at each end is still a bounded walk: the
+  // records themselves cannot outlive the retention period.
+  for (let guard = 0; at <= end && guard <= MAX_RETENTION_DAYS + 1; guard++) {
+    const day = at.toISOString().slice(0, 10);
+    out.push({ day, n: counts.get(day) || 0 });
+    at.setUTCDate(at.getUTCDate() + 1);
+  }
+  return out;
 }
 
-/** The destination slot that answered, named as the editor names it. */
-export function slotLabel(slot) {
-  if (slot === 'default') return 'Main destination';
-  return SLOT_LABELS[slot] || String(slot || '');
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+/** Arrivals by hour of the UTC day, all twenty-four of them. */
+export function byHour(rows) {
+  const counts = new Array(24).fill(0);
+  for (const row of rows) {
+    if (!row.t) continue;
+    counts[new Date(row.t * 1000).getUTCHours()]++;
+  }
+  return counts.map((n, hour) => ({
+    value: String(hour),
+    label: String(hour).padStart(2, '0') + ':00 UTC',
+    n,
+  }));
 }
 
-/** Everything the statistics screen shows about a window of arrivals. */
-export function summarize(rows) {
+/** Arrivals by day of the week. */
+export function byWeekday(rows) {
+  const counts = new Array(7).fill(0);
+  for (const row of rows) {
+    if (!row.t) continue;
+    counts[new Date(row.t * 1000).getUTCDay()]++;
+  }
+  return counts.map((n, day) => ({ value: String(day), label: WEEKDAYS[day], n }));
+}
+
+/** The biggest entry, or null when there is nothing to pick. */
+export function busiest(entries) {
+  let best = null;
+  for (const entry of entries) {
+    if (entry.n > 0 && (!best || entry.n > best.n)) best = entry;
+  }
+  return best;
+}
+
+/** Everything the statistics screen shows about a set of arrivals. */
+export function summarize(rows, { top = 8 } = {}) {
   const people = rows.filter((r) => !r.x);
+  const seen = new Set();
+  for (const row of rows) if (row.i) seen.add(row.i);
+
+  const facets = {};
+  for (const facet of FACETS) facets[facet.key] = tally(rows, facet, { top });
+
+  const days = byDay(rows);
+  const hours = byHour(rows);
+  const weekdays = byWeekday(rows);
+
   return {
     total: rows.length,
+    people: people.length,
     bots: rows.length - people.length,
+    visitors: seen.size,
+    // Newest first in, so the oldest row is at the end.
     first: rows.length ? rows[rows.length - 1].t : 0,
     last: rows.length ? rows[0].t : 0,
-    countries: tally(rows, (r) => r.c, { blank: 'Unknown' }),
-    places: tally(rows, whereFrom, { blank: null }),
-    referrers: tally(rows, (r) => r.f, { blank: 'Direct or unknown' }),
-    devices: tally(rows, (r) => DEVICE_LABELS[r.d] || r.d, { blank: null }),
-    browsers: tally(rows, (r) => r.b, { blank: null }),
-    networks: tally(rows, (r) => r.n, { blank: null }),
-    slots: tally(rows, (r) => slotLabel(r.s), { blank: null }),
+    facets,
+    days,
+    hours,
+    weekdays,
+    busiestDay: busiest(days.map((d) => ({ value: d.day, label: d.day, n: d.n }))),
+    busiestHour: busiest(hours),
+    busiestWeekday: busiest(weekdays),
   };
 }
+
+/* ------------------------------------------------------------------- CSV */
+
+/**
+ * One cell, quoted.
+ *
+ * A cell that starts with `=`, `+`, `-`, `@` or a control character is a
+ * formula to Excel and to Sheets, and the contents of these rows come from
+ * whoever sent the request - a referring host or a network name is theirs to
+ * choose. The leading apostrophe is what both treat as "this is text", and
+ * it is how a downloaded file stays a file rather than something the
+ * spreadsheet runs.
+ */
+export function csvCell(value) {
+  let out = value === null || value === undefined ? '' : String(value);
+  if (/^[=+\-@\t\r]/.test(out)) out = "'" + out;
+  return '"' + out.replace(/"/g, '""') + '"';
+}
+
+const CSV_COLUMNS = [
+  { head: 'When (UTC)', of: (r) => (r.t ? new Date(r.t * 1000).toISOString() : '') },
+  { head: 'Unix time', of: (r) => r.t || '' },
+  { head: 'Country code', of: (r) => r.c || '' },
+  { head: 'Country', of: (r) => countryName(r.c) },
+  { head: 'Continent', of: (r) => CONTINENT_LABELS[r.e] || r.e || '' },
+  { head: 'City', of: (r) => r.y || '' },
+  { head: 'Region', of: (r) => r.g || '' },
+  { head: 'Network', of: (r) => r.n || '' },
+  { head: 'ASN', of: (r) => r.a || '' },
+  { head: 'Edge location', of: (r) => r.o || '' },
+  { head: 'How they arrived', of: (r) => CHANNEL_LABELS[channelOf(r.f)] },
+  { head: 'Referring site', of: (r) => r.f || '' },
+  { head: 'Device', of: (r) => DEVICE_LABELS[r.d] || r.d || '' },
+  { head: 'Operating system', of: (r) => r.p || '' },
+  { head: 'Browser', of: (r) => r.b || '' },
+  { head: 'Language', of: (r) => r.l || '' },
+  { head: 'Destination served', of: (r) => slotLabel(r.s) },
+  { head: 'Crawler or unfurl', of: (r) => (r.x ? 'yes' : 'no') },
+];
+
+/** The rows as a CSV file. The address column is only there when there is one. */
+export function csvOf(rows, { address = false } = {}) {
+  const columns = address
+    ? CSV_COLUMNS.concat([{ head: 'Visitor', of: (r) => r.i || '' }])
+    : CSV_COLUMNS;
+  const out = [columns.map((c) => csvCell(c.head)).join(',')];
+  for (const row of rows) out.push(columns.map((c) => csvCell(c.of(row))).join(','));
+  // A trailing newline: the last row is a row, not the end of the file.
+  return out.join('\r\n') + '\r\n';
+}
+
+/* ------------------------------------------------------------- forgetting */
 
 /**
  * Remove the records for one link.

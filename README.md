@@ -694,22 +694,53 @@ write per arrival. It is a floor rather than a count — see Known limits.
 **The per-arrival record** (`hit:`) is off until an administrator turns it
 on in Settings. When it is on, each arrival is written to its own key, so
 there is no read-modify-write to lose: KV's one-write-per-second ceiling is
-per key and no two arrivals share one. The screen summarises the most recent
-500 of them — one `list` call, because each key carries its row in its
-metadata — and lists the latest hundred in full:
+per key and no two arrivals share one. The screen reads the most recent
+3,000 of them — three `list` calls, because each key carries its whole row
+in its metadata, so a page costs no reads at all — and from that one window
+it draws the summary, every breakdown, the table and the CSV.
+
+Each arrival holds:
 
 | | |
 |---|---|
 | When | to the second, UTC |
-| Where | country always; city and region where the Cloudflare plan supplies them |
-| Network | the AS organisation, e.g. the visitor's ISP |
-| Device and browser | derived from the user agent, which is itself not stored |
-| Came from | the referring site's **host**, never the page it was on |
-| Destination | which of the link's per-device destinations answered |
-| Address | only in the form the setting below asks for |
+| Country and continent | always |
+| City and region | where the Cloudflare plan supplies them |
+| Network | the AS organisation and number, e.g. the visitor's ISP |
+| Edge location | the Cloudflare colo that answered |
+| How they arrived | direct, search, social, email, chat or another site, derived from the referrer |
+| Referring site | the referrer's **host**, never the page it was on |
+| Device, system and browser | derived from the user agent, which is itself not stored |
+| Language | the first tag of `Accept-Language`, never the whole header |
+| Destination served | which of the link's per-device destinations answered |
+| Crawler | whether it was an unfurl or a bot rather than a person |
+| Visitor | only in the form the setting below asks for |
 
 A crawler or a chat client unfurling the link is recorded and marked, and
 counted apart from the rest rather than quietly inflating it.
+
+### Reading it
+
+The screen opens with the figures — arrivals, likely people, distinct
+visitors where an address is kept, countries, the busiest day and hour, the
+oldest and newest row — then arrivals per day, per hour of the UTC day and
+per weekday, then a panel per dimension.
+
+**Every bar is a link.** Following one narrows the whole screen to that
+value; following it again widens back out. Narrowings combine, each appears
+as a chip with its own way out, and the date range and the crawler switch
+sit in a form beside them. Nothing is remembered server-side: the filter is
+the query string, so a narrowed screen is a URL to keep or send to a
+colleague.
+
+A filter narrows the window rather than reaching past it — it is still the
+most recent 3,000 arrivals, and the screen says so. The table shows 100,
+250 or 1,000 of them, and **Download as CSV**
+(`/admin/links/stats.csv`) gives every row the screen is showing, under the
+same filter, with the columns there is no room for on screen. Cells that
+begin `=`, `+`, `-` or `@` are prefixed with an apostrophe: a network name
+and a referring host are chosen by whoever sent the request, and a
+spreadsheet treats those as formulae to run.
 
 ### What is kept about a visitor
 
@@ -722,7 +753,9 @@ no address even once it is on — and the choices are explicit:
   installation's own `AUTH_SECRET` so it cannot be reversed by hashing the
   whole of IPv4; or in full.
 - **The referring site**, host only.
-- **The device, browser and city**, derived; the raw user agent is dropped.
+- **The device, system, browser, language and city**, all derived; the raw
+  user agent and the full `Accept-Language` header are dropped. The
+  co-ordinates and postal code some Cloudflare plans offer are never read.
 - **Retention**, 1 to 365 days, default 30.
 
 Each record is written with the retention as its KV lifetime, so shortening
@@ -791,7 +824,7 @@ it.
   a Durable Object, or Analytics Engine — which is a deployment change
   rather than a code one, and nothing else depends on the figure.
 - **A statistics screen describes a window, not all of history.** It
-  summarises the most recent 500 arrivals still on record and says so. An
+  summarises the most recent 3,000 arrivals still on record and says so. An
   older arrival is in neither the summary nor the table, and anything past
   the retention period is gone for good. The counter above the breakdowns
   is not windowed and keeps ninety days of daily totals.

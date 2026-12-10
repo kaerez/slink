@@ -10,7 +10,22 @@
  * is deleted.
  */
 import { Harness } from './harness.js';
-import { browserClass, maskIp, pseudonym, referrerHost, summarize, whereFrom } from '../hits.js';
+import {
+  browserClass,
+  channelOf,
+  countryName,
+  csvCell,
+  csvOf,
+  languageOf,
+  maskIp,
+  matches,
+  parseFilter,
+  platformClass,
+  pseudonym,
+  referrerHost,
+  summarize,
+  whereFrom,
+} from '../hits.js';
 
 let passed = 0;
 let failed = 0;
@@ -48,21 +63,108 @@ section('what a record is made of');
   }
   ok('nothing said is nothing recorded', browserClass('') === '');
 
-  ok('a city and a country read together',
-     whereFrom({ y: 'Tel Aviv', g: 'Tel Aviv District', c: 'IL' }) === 'Tel Aviv, Tel Aviv District (IL)',
-     whereFrom({ y: 'Tel Aviv', g: 'Tel Aviv District', c: 'IL' }));
-  ok('a country on its own is enough', whereFrom({ c: 'US' }) === 'US');
+  const SYSTEMS = [
+    ['Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120', 'Windows'],
+    ['Mozilla/5.0 (Linux; Android 13; Pixel 7) Chrome/120 Mobile', 'Android'],
+    ['Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) Version/17.0', 'iOS'],
+    ['Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) Chrome/120', 'ChromeOS'],
+    ['Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Version/17.0 Safari/605', 'macOS'],
+    ['Mozilla/5.0 (X11; Linux x86_64) Firefox/121.0', 'Linux'],
+    ['curl/8.4.0', 'Other'],
+  ];
+  for (const [ua, want] of SYSTEMS) {
+    ok(`${want} is recognised`, platformClass(ua) === want, platformClass(ua));
+  }
+  // Android and ChromeOS both say Linux, and an iPhone says it is like a
+  // Mac, so the order these are tested in is the whole of the logic.
+  ok('nothing said is no system either', platformClass('') === '');
+
+  const lang = (value) => languageOf({ headers: { get: () => value } });
+  ok('the first language asked for is the one kept', lang('en-GB,en;q=0.9,he;q=0.8') === 'en-gb');
+  ok('and the weights are not', lang('fr;q=0.7') === 'fr');
+  ok('a header that is not a language tag is dropped', lang('*') === '' && lang('') === '');
+
+  ok('a search engine is search', channelOf('www.google.com') === 'search');
+  ok('a link shortener for a social site is social', channelOf('t.co') === 'social');
+  ok('a subdomain of one is too', channelOf('l.facebook.com') === 'social');
+  ok('a chat client is chat', channelOf('app.slack.com') === 'chat');
+  ok('webmail is email', channelOf('mail.google.com') === 'email');
+  ok('anything else is another site', channelOf('news.example') === 'other');
+  ok('and no referrer at all is direct', channelOf('') === 'direct');
+
+  ok('a country code is said in words', countryName('IL') === 'Israel', countryName('IL'));
+  ok('Cloudflare\u2019s own two are not countries',
+     countryName('T1') === 'Tor exit node' && countryName('XX') === 'Unknown');
+  ok('and anything else is left as it was', countryName('ZZZ') === 'ZZZ');
+
+  ok('a city and a region read together',
+     whereFrom({ y: 'Tel Aviv', g: 'Tel Aviv District' }) === 'Tel Aviv, Tel Aviv District');
+  ok('the country has a column of its own', whereFrom({ c: 'US' }) === '');
 
   // The top few, biggest first, with the tail gathered rather than dropped.
   const many = [];
   for (let i = 0; i < 12; i++) for (let n = 0; n < 12 - i; n++) many.push({ c: 'C' + i, t: 1, s: 'default' });
   const sum = summarize(many);
-  ok('a breakdown keeps the top eight', sum.countries.length === 9, String(sum.countries.length));
-  ok('biggest first', sum.countries[0].label === 'C0' && sum.countries[0].n === 12);
+  const top = sum.facets.country;
+  ok('a breakdown keeps the top eight', top.length === 9, String(top.length));
+  ok('biggest first', top[0].label === 'C0' && top[0].n === 12);
   ok('and the rest are counted, not lost',
-     sum.countries[8].rest === true &&
-       sum.countries.reduce((t, e) => t + e.n, 0) === many.length,
-     JSON.stringify(sum.countries[8]));
+     top[8].rest === true && top.reduce((t, e) => t + e.n, 0) === many.length,
+     JSON.stringify(top[8]));
+  ok('every row carries the value a filter would use', top[0].value === 'C0', String(top[0].value));
+}
+
+/* ------------------------------------------------------------ the filter */
+section('a filter reads a query string and nothing else');
+{
+  const q = (s) => parseFilter(new URLSearchParams(s));
+  const row = {
+    t: 1764547200, c: 'IL', e: 'AS', y: 'Tel Aviv', g: '', n: 'Example Telecom',
+    d: 'desktop', p: 'macOS', b: 'Safari', l: 'en-gb', f: 'news.example', s: 'default',
+    o: 'TLV', i: 'abc', x: 0,
+  };
+  ok('an empty query asks for everything', matches(row, q('')));
+  ok('a country that matches keeps the row', matches(row, q('c=IL')));
+  ok('one that does not drops it', !matches(row, q('c=US')));
+  ok('two filters are both applied',
+     matches(row, q('c=IL&b=Safari')) && !matches(row, q('c=IL&b=Firefox')));
+  ok('a dash asks for the rows that have none',
+     matches({ ...row, f: '' }, q('f=-')) && !matches(row, q('f=-')));
+  ok('a channel is derived rather than stored', matches(row, q('h=other')));
+  ok('a crawler can be left out',
+     !matches({ ...row, x: 1 }, q('bots=none')) && matches(row, q('bots=none')));
+  ok('or asked for on its own',
+     matches({ ...row, x: 1 }, q('bots=only')) && !matches(row, q('bots=only')));
+  ok('a date range is inclusive at both ends',
+     matches(row, q('from=2025-12-01&to=2025-12-01')), new Date(row.t * 1000).toISOString());
+  ok('and excludes what falls outside it',
+     !matches(row, q('from=2025-12-02')) && !matches(row, q('to=2025-11-30')));
+  ok('a range typed backwards still means the range',
+     matches(row, q('from=2025-12-05&to=2025-11-28')));
+  ok('nonsense dates are not a filter', matches(row, q('from=yesterday&to=')));
+  ok('an unknown name is not a filter either', matches(row, q('zzz=1')));
+}
+
+/* --------------------------------------------------------------- the CSV */
+section('the file is a file, not something a spreadsheet runs');
+{
+  ok('an ordinary cell is just quoted', csvCell('news.example') === '"news.example"');
+  ok('a quote inside one is doubled', csvCell('a"b') === '"a""b"');
+  // The contents of these rows are chosen by whoever sent the request: a
+  // network name or a referring host is theirs to write.
+  for (const bad of ['=1+1', '+1', '-1', '@SUM(A1)']) {
+    ok('a formula is made text: ' + bad, csvCell(bad) === '"\'' + bad + '"', csvCell(bad));
+  }
+
+  const rows = [{ t: 1764547200, c: 'IL', f: 'news.example', b: 'Safari', s: 'default', i: 'abc' }];
+  const plain = csvOf(rows);
+  ok('the first line names the columns', plain.split('\r\n')[0].includes('"When (UTC)"'));
+  ok('the country is given in words as well as in code',
+     plain.includes('"IL"') && plain.includes('"Israel"'));
+  ok('with no address column when there is no address', !plain.includes('"Visitor"'));
+  ok('and one when there is', csvOf(rows, { address: true }).includes('"Visitor"'));
+  ok('the row is there', plain.includes('"news.example"'));
+  ok('and the file ends with a newline', plain.endsWith('\r\n'));
 }
 
 /* ------------------------------------------------------------- fixtures */
@@ -99,8 +201,11 @@ const mkLink = async (form) =>
 
 const keys = (path) => root.env.KV.dump('hit:ptra.cc:' + path + ':');
 const rowsOf = (path) => keys(path).map((k) => root.env.KV.map.get(k).metadata);
-const statsOf = async (path) =>
-  (await root.req('https://ptra.dev/admin/links/stats?host=ptra.cc&path=' + path)).text();
+const statsAt = async (path, query = '') =>
+  (await root.req(
+    'https://ptra.dev/admin/links/stats?host=ptra.cc&path=' + path + query
+  )).text();
+const statsOf = (path) => statsAt(path);
 
 await mkLink({ path: 'quiet', target: 'https://example.com/quiet' });
 await mkLink({ path: 'loud', target: 'https://example.com/loud' });
@@ -115,8 +220,9 @@ section('nothing is recorded until it is turned on');
   const page = await statsOf('quiet');
   ok('the screen says so rather than showing an empty table',
      page.includes('switched off'), 'no explanation on the screen');
-  ok('the count is still there', page.includes('Over time'));
-  ok('and there is no table of arrivals to look at', !page.includes('Recent arrivals'));
+  ok('the count is still there', page.includes('How often it is followed'));
+  ok('and there is no table of arrivals to look at', !page.includes('<h2>Arrivals</h2>'));
+  ok('nor anything to narrow', !page.includes('Narrow it down'));
 }
 
 /* ------------------------------------------------------- 2. switched on */
@@ -155,7 +261,7 @@ section('an arrival, once it is');
      left > 13 * 86400 && left <= 14 * 86400, String(Math.round(left / 86400)) + ' days');
 
   const page = await statsOf('loud');
-  ok('the screen lists it', page.includes('Recent arrivals'));
+  ok('the screen lists it', page.includes('<h2>Arrivals</h2>'));
   ok('with where it came from', page.includes('Tel Aviv'));
   ok('the network', page.includes('Example Telecom'));
   ok('the device and browser', page.includes('iPhone') && page.includes('Safari'));
@@ -190,7 +296,9 @@ section('the address is kept the way the setting says');
   const none = rowsOf('quiet').find((x) => x.k === 'none');
   ok('none means none', none.i === '', JSON.stringify(none.i));
   ok('and the screen has no column for it',
-     !(await statsOf('quiet')).includes('<th>Address</th>'));
+     !(await statsOf('quiet')).includes('<th>Visitor</th>'));
+  ok('and says why it cannot count visitors',
+     (await statsOf('quiet')).includes('cannot be told from two arriving once'));
 
   await setSettings({ hitIp: 'full' });
   await root.req('https://ptra.cc/quiet');
@@ -237,6 +345,113 @@ section('an unfurl is an arrival but not a person');
      String(rowsOf('shared').length));
 }
 
+/* ------------------------------------------- 5b. narrowing it down */
+section('the screen can be narrowed, and what it shows can be taken away');
+{
+  await setSettings({ hitIp: 'hashed', hitReferrer: '1', hitClient: '1' });
+  await mkLink({ path: 'spread', target: 'https://example.com/spread' });
+
+  const CHROME = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36';
+  const SAFARI =
+    'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Version/17.0 Mobile/15E148 Safari/604.1';
+
+  await root.req('https://ptra.cc/spread', {
+    country: 'IL',
+    cf: { continent: 'AS', city: 'Tel Aviv', asOrganization: 'Example Telecom', colo: 'TLV' },
+    headers: { 'User-Agent': SAFARI, Referer: 'https://news.example/story/1',
+               'Accept-Language': 'he-IL,he;q=0.9' },
+  });
+  await root.req('https://ptra.cc/spread', {
+    country: 'US',
+    cf: { continent: 'NA', city: 'Boston', asOrganization: 'Example Cable', colo: 'BOS' },
+    headers: { 'User-Agent': CHROME, Referer: 'https://www.google.com/search?q=x',
+               'Accept-Language': 'en-US,en;q=0.9' },
+  });
+  await root.req('https://ptra.cc/spread', {
+    country: 'US',
+    // A network name is whatever the network calls itself, which is where
+    // a spreadsheet formula would come from if nothing stopped it.
+    cf: { continent: 'NA', city: 'Boston', asOrganization: '=cmd|calc', colo: 'BOS' },
+    headers: { 'User-Agent': CHROME, 'Accept-Language': 'en-US' },
+  });
+  await root.req('https://ptra.cc/spread', {
+    country: 'GB',
+    headers: { 'User-Agent': 'Slackbot-LinkExpanding 1.0 (+https://api.slack.com/robots)' },
+  });
+
+  const rows = rowsOf('spread');
+  ok('four arrivals, four records', rows.length === 4, String(rows.length));
+  ok('the continent is recorded too', rows.some((r) => r.e === 'AS'), JSON.stringify(rows.map((r) => r.e)));
+  ok('and the system', rows.some((r) => r.p === 'iOS') && rows.some((r) => r.p === 'Windows'));
+  ok('and the language asked for', rows.some((r) => r.l === 'he-il'), JSON.stringify(rows.map((r) => r.l)));
+  ok('but never the whole header',
+     JSON.stringify(rows).indexOf('q=0.9') < 0, 'the weights were kept');
+
+  const all = await statsAt('spread');
+  ok('the screen says how many are shown', all.includes('Arrivals</span>'));
+  ok('it counts the ones that are not crawlers', all.includes('Likely people'));
+  ok('it counts distinct visitors when there is an address to count them by',
+     all.includes('Distinct visitors'));
+  ok('it breaks down how they arrived', all.includes('How they arrived') && all.includes('Search'));
+  ok('the system they used', all.includes('Operating system') && all.includes('Windows'));
+  ok('and the language', all.includes('Language'));
+  ok('every bar is a way in', all.includes('/admin/links/stats?') && all.includes('c=US'));
+  ok('the hour of the day is drawn', all.includes('Hour of the day'));
+  ok('and the day of the week', all.includes('Day of the week'));
+
+  // Narrowing by a country: the other countries go, and so do their rows.
+  const us = await statsAt('spread', '&c=US');
+  ok('narrowing keeps what matches', us.includes('Example Cable'));
+  ok('and drops what does not', !us.includes('Example Telecom'), 'an Israeli arrival survived');
+  ok('the screen says what it is narrowed to', us.includes('class="chip"') && us.includes('United States'));
+  ok('and offers the way back out', us.includes('>Clear</a>'));
+
+  const direct = await statsAt('spread', '&f=-');
+  ok('a dash narrows to the rows with none', direct.includes('Direct'));
+  ok('and the one with a referrer is gone', !direct.includes('news.example'),
+     'a referred arrival survived a filter for none');
+
+  const bots = await statsAt('spread', '&bots=only');
+  ok('crawlers can be looked at on their own', bots.includes('crawler'));
+  ok('and the people are gone', !bots.includes('Example Telecom'));
+
+  const nobots = await statsAt('spread', '&bots=none');
+  ok('or left out', !nobots.includes('<span class="badge ro">crawler</span>'));
+
+  const nothing = await statsAt('spread', '&c=ZZ');
+  ok('a filter that matches nothing says so rather than breaking',
+     nothing.includes('Arrivals shown') && !nothing.includes('Example Cable'), 'no glance');
+  ok('and leaves the table empty rather than full of everything',
+     nothing.includes('<tbody></tbody>'), 'rows survived a filter nothing matches');
+
+  // The file: the same window, the same filter.
+  const csv = await root.req(
+    'https://ptra.dev/admin/links/stats.csv?host=ptra.cc&path=spread'
+  );
+  ok('the CSV is served', csv.status === 200, String(csv.status));
+  ok('as a file to download rather than a page to render',
+     (csv.headers.get('Content-Disposition') || '').startsWith('attachment;'),
+     String(csv.headers.get('Content-Disposition')));
+  ok('and as CSV', (csv.headers.get('Content-Type') || '').startsWith('text/csv'),
+     String(csv.headers.get('Content-Type')));
+  const file = await csv.text();
+  const lines = file.trim().split('\r\n');
+  ok('a header and a line per arrival', lines.length === 5, String(lines.length));
+  ok('it names its columns', lines[0].includes('"Referring site"'));
+  ok('the address column is there, because an address is kept',
+     lines[0].includes('"Visitor"'));
+  // The whole reason csvCell exists.
+  ok('a network name that looks like a formula is text',
+     file.includes('"\'=cmd|calc"'), 'a formula went out unescaped');
+
+  const someCsv = await root.req(
+    'https://ptra.dev/admin/links/stats.csv?host=ptra.cc&path=spread&c=US'
+  );
+  const someLines = (await someCsv.text()).trim().split('\r\n');
+  ok('the file is narrowed by the same filter as the screen',
+     someLines.length === 3, String(someLines.length));
+}
+
 /* ------------------------------------------------------- 6. who may look */
 section('the records are for whoever holds the link');
 {
@@ -250,6 +465,12 @@ section('the records are for whoever holds the link');
   ok('somebody else is refused', refused.status === 403, String(refused.status));
   ok('and told nothing about the arrivals',
      !(await refused.text()).includes('Example Telecom'));
+
+  // The file is the same records by another door, so it is the same answer.
+  const noFile = await other.req('https://ptra.dev/admin/links/stats.csv?host=ptra.cc&path=spread');
+  ok('and cannot download them either', noFile.status === 403, String(noFile.status));
+  ok('nothing of them comes out that way',
+     !(await noFile.text()).includes('Example Cable'));
   other.restore();
 }
 
@@ -266,7 +487,7 @@ section('the records go away');
   ok('and they are gone', rowsOf('loud').length === 0, String(rowsOf('loud').length));
 
   // The counter is a different record and is left alone.
-  ok('the count is still there', (await statsOf('loud')).includes('Over time'));
+  ok('the count is still there', (await statsOf('loud')).includes('How often it is followed'));
 
   // Deleting the link takes its records with it.
   await root.req('https://ptra.cc/quiet');
