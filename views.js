@@ -167,6 +167,32 @@ export function select({ name, label, value, options, note = '', attrs = '', too
 </div>`;
 }
 
+/**
+ * A select that takes several answers at once.
+ *
+ * Submitted as the name repeated, which is what the filters read, so a
+ * screen can be narrowed to four domains or a dozen links without any
+ * script. Choosing nothing submits nothing, which clears the filter.
+ */
+export function multiSelect({ name, label, values = [], options, note = '', size = 6, tooltip = '' }) {
+  const chosen = new Set((values || []).map(String));
+  const opts = options
+    .map(
+      (o) =>
+        `<option value="${esc(o.value)}"${
+          chosen.has(String(o.value)) ? ' selected' : ''
+        }>${esc(o.label)}</option>`
+    )
+    .join('');
+  return `<div class="field multi">
+  <label for="f_${esc(name)}">${esc(label)}${tooltip ? hint(tooltip) : ''}</label>
+  <select id="f_${esc(name)}" name="${esc(name)}" multiple size="${esc(
+    Math.min(size, Math.max(2, options.length))
+  )}">${opts}</select>
+  ${note ? `<p class="note">${esc(note)}</p>` : ''}
+</div>`;
+}
+
 export function checkbox({ name, label, checked = false, note = '', disabled = false, tooltip = '' }) {
   return `<div class="check">
   <input id="f_${esc(name)}" name="${esc(name)}" type="checkbox" value="1"${checked ? ' checked' : ''}${
@@ -280,35 +306,108 @@ export function statusBadges(rec) {
 }
 
 /**
- * A bar chart of daily hits as inline SVG. Inline markup, not script, so it
- * costs nothing in the content security policy and renders with JavaScript
- * off. Colours come from the theme tokens, so it follows light and dark.
+ * A row of columns, one per bucket, each with its own label underneath.
+ *
+ * Inline markup, not script, so it costs nothing in the content security
+ * policy and renders with JavaScript off. Each bar is a one-unit-wide SVG
+ * scaled by its viewBox, which is how a height reaches the page as an
+ * attribute rather than as a style. The labels are ordinary HTML beneath
+ * the plot, lined up by a grid that sizes its own columns.
+ *
+ * Putting the labels inside the SVG would be shorter and wrong: the
+ * preserveAspectRatio of none is what lets a bar stretch to the width of
+ * its column, and it stretches lettering along with it.
+ *
+ * An entry is `{ label, n }`, plus an optional `tick` for what the axis
+ * should print where that differs from the tooltip - "09" under a column
+ * whose title reads "09:00 UTC". When there are more columns than labels
+ * can fit, only every nth is printed, picked so the first and the last are
+ * always among them; the rest keep their tooltips.
  */
-export function clickChart(series, { height = 56 } = {}) {
+export function columnChart(
+  entries,
+  { caption = '', empty = '', maxTicks = 31, maxValues = 31, dense = false } = {}
+) {
+  if (!entries || !entries.length) return '';
+  const peak = entries.reduce((m, e) => Math.max(m, e.n), 0);
+  if (!peak) return `<p class="note">${esc(empty || 'Nothing recorded.')}</p>`;
+
+  const step = entries.length <= maxTicks ? 1 : Math.ceil(entries.length / maxTicks);
+  const last = entries.length - 1;
+  // Every column carries its own figure while the figures still fit side by
+  // side. Past that they are printed only where the axis is labelled, so
+  // the two rows agree and neither turns into a smear of digits.
+  const everyValue = entries.length <= maxValues;
+  // A row is only offered for thinning at narrow widths when it carries an
+  // entry under every single column. Thinning one that is already sparse
+  // would take out whole labels rather than the gaps between them - the
+  // kept labels of a stepped axis all land on even indices.
+  const crowded = dense || entries.length > 12;
+  // The other end of the same problem: one or two columns stretched across
+  // a card stop reading as columns at all.
+  const sparse = entries.length <= 4 ? ' sparse' : '';
+  const thinAxis = crowded && step === 1 ? ' dense' : '';
+  const thinVals = crowded && everyValue ? ' dense' : '';
+  const plot = [];
+  const axis = [];
+  const vals = [];
+  entries.forEach((e, i) => {
+    // A column that happened at all is drawn, however short, because an
+    // empty slot and a quiet one are different facts about the day.
+    const h = e.n ? Math.max(2, Math.round((e.n / peak) * 100)) : 0;
+    plot.push(
+      `<span class="col" title="${esc(e.label)}: ${esc(e.n)}">${
+        h
+          ? `<svg viewBox="0 0 1 100" preserveAspectRatio="none" aria-hidden="true"
+        ><rect x="0" y="${esc(100 - h)}" width="1" height="${esc(h)}"></rect></svg>`
+          : ''
+      }</span>`
+    );
+    // The final column earns a label of its own unless it would land on
+    // top of the one before it.
+    const show = i % step === 0 || (i === last && last % step >= Math.ceil(step / 2));
+    axis.push(`<span>${show ? esc(e.tick === undefined ? e.label : e.tick) : ''}</span>`);
+    vals.push(
+      `<span${e.n ? '' : ' class="z"'}>${everyValue || show ? esc(e.n) : ''}</span>`
+    );
+  });
+
+  // The caption already says what the peak was wherever there is one, so
+  // appending it again only makes a screen reader say it twice.
+  return `<div class="chart${sparse}" role="group" aria-label="${esc(
+    caption || 'Distribution, peak ' + peak
+  )}">
+  <div class="cols-vals${thinVals}">${vals.join('')}</div>
+  <div class="cols-plot">${plot.join('')}</div>
+  <div class="cols-axis${thinAxis}">${axis.join('')}</div>
+  ${caption ? `<p class="note">${esc(caption)}</p>` : ''}
+</div>`;
+}
+
+/**
+ * The daily chart, which is the same thing with dates worked out for it.
+ *
+ * A month or less is labelled by day of the month, because the month is
+ * already in the caption and repeating it twenty-eight times is noise. A
+ * longer stretch carries the month, and gets a label only every so often.
+ */
+export function clickChart(series, { caption = '' } = {}) {
   if (!series || !series.length) return '';
   const peak = series.reduce((m, d) => Math.max(m, d.n), 0);
-  if (!peak) {
-    return '<p class="note">No hits recorded in this period.</p>';
-  }
-  const gap = 2;
-  const barWidth = 6;
-  const width = series.length * (barWidth + gap) - gap;
-  const bars = series
-    .map((d, i) => {
-      const h = Math.max(1, Math.round((d.n / peak) * height));
-      const x = i * (barWidth + gap);
-      return `<rect x="${x}" y="${height - h}" width="${barWidth}" height="${h}" rx="1"><title>${esc(
-        d.day
-      )}: ${esc(d.n)}</title></rect>`;
-    })
-    .join('');
-  return `<div class="chart">
-  <svg viewBox="0 0 ${width} ${height}" width="100%" height="${height}" role="img"
-       preserveAspectRatio="none" aria-label="Daily hits, peak ${esc(peak)}">${bars}</svg>
-  <p class="note">${esc(series[0].day)} to ${esc(series[series.length - 1].day)} &middot; peak ${esc(
-    peak
-  )} in a day</p>
-</div>`;
+  if (!peak) return '<p class="note">No hits recorded in this period.</p>';
+  const short = series.length <= 31;
+  const entries = series.map((d) => ({
+    label: d.day,
+    n: d.n,
+    tick: short ? String(d.day).slice(8) : String(d.day).slice(5),
+  }));
+  return columnChart(entries, {
+    caption:
+      caption ||
+      series[0].day + ' to ' + series[series.length - 1].day + ' \u00b7 peak ' + peak + ' in a day',
+    maxTicks: short ? 31 : 12,
+    dense: short && series.length > 14,
+  });
 }
 
 /**
@@ -343,48 +442,30 @@ export function barList(entries, { total = 0, empty = 'Nothing recorded.' } = {}
 }
 
 /**
- * A row of columns, one per entry: the shape of something across a fixed
- * set of buckets - the hours of a day, the days of a week.
- *
- * Drawn the same way as the daily chart and for the same reason: an SVG
- * scaled by its viewBox keeps every page free of inline styles.
- */
-export function columnChart(entries, { height = 48, caption = '', empty = '' } = {}) {
-  if (!entries || !entries.length) return '';
-  const peak = entries.reduce((m, e) => Math.max(m, e.n), 0);
-  if (!peak) return `<p class="note">${esc(empty || 'Nothing recorded.')}</p>`;
-  const gap = 2;
-  const barWidth = 8;
-  const width = entries.length * (barWidth + gap) - gap;
-  const bars = entries
-    .map((e, i) => {
-      const h = Math.max(1, Math.round((e.n / peak) * height));
-      return `<rect x="${i * (barWidth + gap)}" y="${height - h}" width="${barWidth}"
-        height="${h}" rx="1"><title>${esc(e.label)}: ${esc(e.n)}</title></rect>`;
-    })
-    .join('');
-  return `<div class="chart">
-  <svg viewBox="0 0 ${width} ${height}" width="100%" height="${height}" role="img"
-       preserveAspectRatio="none" aria-label="${esc(caption || 'Distribution')}, peak ${esc(
-    peak
-  )}">${bars}</svg>
-  ${caption ? `<p class="note">${esc(caption)}</p>` : ''}
-</div>`;
-}
-
-/**
  * The handful of numbers a screen opens with. A figure nobody can know is
  * left out rather than shown as zero, which would be a different claim.
  */
 export function statRow(items) {
   const cells = items
     .filter(Boolean)
-    .map(
-      (s) => `<li><span class="stat-n">${esc(s.n)}</span>
+    .map((s) => {
+      const value = String(s.n === undefined || s.n === null ? '' : s.n);
+      // A figure is set large; anything else is a phrase and is set at a
+      // size it can finish in. Each word of a phrase is kept whole, because
+      // a browser will happily break a timestamp after its month and leave
+      // a tile reading 2026-12- above a lonely 10.
+      const phrase = !/^[0-9][0-9,.]*$/.test(value);
+      const body = phrase
+        ? value
+            .split(' ')
+            .map((word) => `<span>${esc(word)}</span>`)
+            .join(' ')
+        : esc(value);
+      return `<li><span class="stat-n${phrase ? ' text' : ''}">${body}</span>
     <span class="stat-k">${esc(s.label)}</span>${
       s.note ? `<span class="stat-note">${esc(s.note)}</span>` : ''
-    }</li>`
-    )
+    }</li>`;
+    })
     .join('');
   return cells ? `<ul class="stats">${cells}</ul>` : '';
 }

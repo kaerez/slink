@@ -109,15 +109,56 @@ nav.main a[aria-current=page]{background:var(--bg);color:var(--ink);font-weight:
   color:var(--warn);background:color-mix(in srgb,var(--warn) 10%,transparent)}
 .impbar strong{color:inherit}
 .impbar .btn{flex:none}
-.chart{margin:8px 0 0}
-.chart svg{display:block;overflow:visible}
-.chart rect{fill:var(--accent,currentColor);opacity:.75}
-.chart rect:hover{opacity:1}
+/* The chart is its own sizing context, so the rules that thin a crowded
+   axis answer to the width of the chart rather than of the window: these
+   sit two to a row inside cards, and a wide window is no promise of a
+   wide chart. */
+.chart{--plot-h:56px;margin:8px 0 0;container-type:inline-size}
+/* A row of columns with a label under each one. The plot and the axis are
+   two grids that size their columns automatically, so they line up for any
+   number of buckets without a single inline style. The bar itself is a
+   one-unit-wide SVG scaled by its viewBox, which is how a height becomes an
+   attribute rather than a style. Labels are HTML under the plot, never SVG
+   text: the preserveAspectRatio of none is what lets a bar stretch, and it
+   would stretch lettering into illegibility along with it. */
+.cols-vals,.cols-plot,.cols-axis{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:2px}
+/* The figure each column stands for, printed above it. A reader should not
+   have to hover a bar to learn what it is worth, and a bar on its own only
+   says which one is tallest. */
+.cols-vals{margin-bottom:3px;font-size:10.5px;line-height:1.2;color:var(--muted);
+  text-align:center;font-variant-numeric:tabular-nums;overflow:visible}
+.cols-vals span{white-space:nowrap;min-width:0}
+.cols-vals span:empty{visibility:hidden}
+.cols-vals .z{opacity:.45}
+/* Every height here is stated outright. A percentage one would be measured
+   against a row track that is sized by its own contents, which is circular:
+   the browser gives up, falls back to the bar's own proportions, and a
+   one-unit-wide viewBox then draws a column a hundred times its own width
+   straight through the bottom of the card. */
+.cols-plot{align-items:stretch;height:var(--plot-h);grid-auto-rows:var(--plot-h)}
+/* A window of a day or two is still a chart rather than a slab: a handful
+   of columns keep a column's width instead of stretching across the card. */
+.chart.sparse .cols-vals,.chart.sparse .cols-plot,.chart.sparse .cols-axis{
+  grid-auto-columns:56px;justify-content:start}
+.cols-plot .col{display:block;min-width:0;height:var(--plot-h)}
+.cols-plot svg{display:block;width:100%;height:var(--plot-h)}
+.cols-plot rect{fill:var(--accent,currentColor);opacity:.75}
+.cols-plot .col:hover rect{opacity:1}
+.cols-plot .col.on rect{opacity:1}
+/* A thinned axis leaves most cells empty, so a label is allowed to spill
+   sideways into them rather than being clipped to its own column's width. */
+.cols-axis{margin-top:5px;font-size:10.5px;line-height:1.25;color:var(--muted);
+  text-align:center;overflow:visible}
+.cols-axis span{white-space:nowrap;min-width:0}
+.cols-axis span:empty{visibility:hidden}
 /* A breakdown: label, bar, count. The grid is what keeps the bars lined up
    when the labels are of wildly different lengths. */
 .barlist{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:6px}
-.barlist li{display:grid;grid-template-columns:minmax(0,10em) 1fr auto;gap:10px;align-items:center;font-size:13px}
-.barlist .bl-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.barlist li{display:grid;grid-template-columns:minmax(0,15em) 1fr auto;gap:10px;align-items:center;font-size:13px}
+/* A label wraps to a second line rather than ending in an ellipsis: these
+   are country names, referrers and addresses, and half of one of those
+   tells the reader nothing they can act on. */
+.barlist .bl-label{min-width:0;overflow-wrap:anywhere;hyphens:auto}
 .barlist .bl-bar{min-width:0}
 .barlist .bl-bar svg{display:block;width:100%;height:8px}
 .barlist .bl-bar rect{fill:var(--accent,currentColor);opacity:.75}
@@ -141,7 +182,14 @@ nav.main a[aria-current=page]{background:var(--bg);color:var(--ink);font-weight:
   border:1px solid var(--line);border-radius:8px;
   background:color-mix(in srgb,var(--line) 12%,transparent)}
 .stats .stat-n{font-size:20px;font-weight:650;letter-spacing:-.01em;
-  font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  font-variant-numeric:tabular-nums;min-width:0;overflow-wrap:anywhere}
+/* A tile holding text rather than a figure - a timestamp, a name - gets a
+   size it can actually finish in. The big weight is for digits. */
+/* Words break only where words break. A timestamp split after its month
+   reads as two different dates, so a line is allowed to run long before a
+   token is cut in half. */
+.stats .stat-n.text{font-size:13.5px;font-weight:600;letter-spacing:0;line-height:1.35}
+.stats .stat-n.text span{white-space:nowrap}
 .stats .stat-k{color:var(--muted);font-size:12.5px}
 .stats .stat-note{color:var(--muted);font-size:11.5px;opacity:.85}
 /* What the screen is narrowed to, each with the way back out. */
@@ -155,11 +203,45 @@ nav.main a[aria-current=page]{background:var(--bg);color:var(--ink);font-weight:
   width:18px;height:18px;border-radius:999px;text-decoration:none;color:var(--muted);
   background:color-mix(in srgb,var(--line) 40%,transparent)}
 .chips .chip-x:hover,.chips .chip-x:focus{color:var(--accent-ink);background:var(--danger)}
+/* A select that takes several answers. It is given its own height rather
+   than the one-line height every other control has, and a little more of
+   the filter row, because the whole point is seeing what is chosen. */
+.field select[multiple]{height:auto;min-height:0;padding:4px;line-height:1.5}
+.field select[multiple] option{padding:3px 6px;border-radius:4px}
 /* The filter row: dates and a switch, laid out like any other field row. */
-.filters{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end}
+/* Controls of different heights sit side by side here - a one-line select
+   beside a list of three - so they hang from the top and their labels read
+   as one row. The buttons keep to the bottom, next to the shortest of
+   them, where a reader's hand expects them. */
+.filters{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-start}
+/* A label's own line plus the gap under it, so the buttons stand level
+   with the controls rather than with the deepest note on the row. */
+.filters>.actions{align-self:flex-start;margin-top:calc(13px * 1.55 + 5px)}
 .filters .field{margin:0;flex:1 1 150px;min-width:0}
+.filters .field.multi{flex:1 1 230px}
 .filters .actions{margin-top:0}
-@media (max-width:640px){.barlist li{grid-template-columns:minmax(0,7em) 1fr auto}}
+@media (max-width:640px){
+  .barlist li{grid-template-columns:minmax(0,8em) 1fr auto}
+  .cols-axis.dense span:nth-last-child(2n),
+  .cols-vals.dense span:nth-last-child(2n){visibility:hidden}
+}
+/* A row of figures is only printed in full while the figures have room to
+   stand apart. Narrower than that, every second one steps back, then three
+   in four, so what is left stays readable and evenly spaced instead of
+   running together. Only a row that carries an entry under every column is
+   thinned this way; an already-sparse axis would lose all of its labels.
+
+   Counted from the end, so the last column keeps its figure whatever the
+   count is. It is the newest hour or day, which is the one a reader came
+   for; thinning from the front drops it on half of all charts. */
+@container (max-width:520px){
+  .cols-axis.dense span:nth-last-child(2n),
+  .cols-vals.dense span:nth-last-child(2n){visibility:hidden}
+}
+@container (max-width:300px){
+  .cols-axis.dense span:nth-last-child(4n+3),
+  .cols-vals.dense span:nth-last-child(4n+3){visibility:hidden}
+}
 .qrwrap{display:flex;gap:18px;flex-wrap:wrap;align-items:flex-start}
 .qrwrap form{flex:1 1 260px;min-width:0}
 /* The big code on the QR card. Scoped to that card, because the floating
@@ -206,8 +288,9 @@ body.framed{margin:0;padding:0;height:100vh;overflow:hidden;display:flex;flex-di
 .hint:empty{display:none}
 h1{font-size:21px;font-weight:650;letter-spacing:-.01em;margin:0 0 4px}
 .sub{color:var(--muted);font-size:13.5px;margin:0 0 18px}
-label{display:block;font-size:13px;font-weight:550;margin:0 0 5px}
-input[type=text],input[type=email],input[type=url],input[type=number],input[type=password],select,textarea{
+label{display:block;font-size:13px;line-height:1.55;font-weight:550;margin:0 0 5px}
+input[type=text],input[type=email],input[type=url],input[type=number],input[type=password],
+input[type=date],input[type=time],input[type=datetime-local],input[type=search],select,textarea{
   width:100%;padding:9px 11px;border:1px solid var(--line);border-radius:8px;background:var(--bg);
   color:var(--ink);font:inherit;font-size:14px}
 textarea{min-height:68px;resize:vertical}
@@ -273,6 +356,23 @@ th,td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--line);verti
 th{font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);font-weight:600}
 tr:last-child td{border-bottom:0}
 td.num{text-align:right;font-variant-numeric:tabular-nums}
+/* The second line of a table cell: a city under its country, an edge
+   location under its network, a language under its browser. There was no
+   rule for this at all, which is why those pairs ran together into one
+   word - "IsraelTel Aviv", "Chromeen-us" - instead of stacking. */
+.sub-cell{display:block;margin-top:2px;color:var(--muted);font-size:12px;
+  line-height:1.35;overflow-wrap:anywhere}
+/* A timestamp or an address reads left to right whatever surrounds it, is
+   never split mid-value, and is not pushed to the right-hand edge the way a
+   quantity is: it is an identifier, not a figure to compare down a column. */
+td.when{text-align:left;white-space:nowrap;font-variant-numeric:tabular-nums;
+  direction:ltr;unicode-bidi:isolate}
+td.addr,td.addr a{text-align:left;overflow-wrap:anywhere;
+  font-variant-numeric:tabular-nums;direction:ltr;unicode-bidi:isolate}
+/* The row under a table: paging on the left, size and export on the right. */
+.tablefoot{display:flex;gap:9px;flex-wrap:wrap;align-items:center;margin-top:14px}
+.tablefoot .grow{flex:1 1 auto;min-width:0}
+.tablefoot .pagenote{color:var(--muted);font-size:12.5px;white-space:nowrap}
 /* A table that does not fit says so: the edge fades where there is more
    to the right, and the tools column stays reachable rather than being
    the first thing to disappear. */
@@ -327,7 +427,7 @@ footer.foot div+div{margin-top:4px}
   .cards-sm tr{padding:10px 0;border-bottom:1px solid var(--line)}
   .cards-sm tr:last-child{border-bottom:0}
   .cards-sm td{border:0;padding:2px 10px}
-  .cards-sm td.num{text-align:left;font-size:13px;color:var(--muted)}
+  .cards-sm td.num,.cards-sm td.when{text-align:left;font-size:13px;color:var(--muted)}
   .cards-sm .rowtools{justify-content:flex-start;margin-top:8px}
   .tablewrap{background:none}
 }

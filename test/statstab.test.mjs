@@ -14,6 +14,7 @@
 import { Harness } from './harness.js';
 import { byDirectory, clickTotals } from '../admin-stats.js';
 import { csvOf, listArrivals, twinOf } from '../hits.js';
+import { columnChart, statRow } from '../views.js';
 import { K } from '../kv.js';
 
 let passed = 0;
@@ -63,6 +64,44 @@ section('the pieces the screen is built from');
   ok('a cross-link export names the link in every row',
      wide.split('\r\n')[0].startsWith('"Domain","Link","When (UTC)"'), wide.split('\r\n')[0]);
   ok('and carries the value', wide.includes('"eng/deploy"'), wide);
+  // A column that says nothing about what it is worth sends the reader to
+  // a tooltip for every single figure on the screen.
+  const few = columnChart([
+    { label: 'Monday', n: 3 },
+    { label: 'Tuesday', n: 0 },
+  ]);
+  ok('a chart prints what each column is worth', few.includes('>3</span>'), few);
+  ok('including the columns worth nothing',
+     few.includes('class="z">0</span>'), few);
+  ok('a handful of columns keep a column\'s width rather than stretching',
+     few.includes('class="chart sparse"'), few.slice(0, 80));
+  const month = columnChart(
+    Array.from({ length: 30 }, (_, i) => ({ label: 'd' + i, n: i }))
+  );
+  ok('a month of them is marked so the labels can thin when they must',
+     month.includes('class="cols-vals dense"') && month.includes('class="cols-axis dense"'),
+     month.slice(0, 120));
+  ok('and is not called sparse', !month.includes('chart sparse'));
+  const long = columnChart(
+    Array.from({ length: 90 }, (_, i) => ({ label: 'd' + i, n: i })),
+    { maxTicks: 12 }
+  );
+  ok('a chart too wide for a figure under every column prints the ones it can',
+     (long.match(/<span[^>]*>[0-9]+<\/span>/g) || []).length === 12,
+     String((long.match(/<span[^>]*>[0-9]+<\/span>/g) || []).length));
+  ok('and is not thinned further, which would empty it',
+     !long.includes('cols-vals dense') && !long.includes('cols-axis dense'));
+
+  // A figure and a phrase are not the same thing and are not set the same.
+  const tiles = statRow([
+    { n: 106, label: 'Arrivals' },
+    { n: '2026-12-10 10:30:38Z', label: 'Most recent' },
+  ]);
+  ok('a figure is set as a figure', tiles.includes('<span class="stat-n">106</span>'), tiles);
+  ok('a phrase is set as a phrase', tiles.includes('<span class="stat-n text">'), tiles);
+  ok('and its words are kept whole, so a date is not split after its month',
+     tiles.includes('<span>2026-12-10</span> <span>10:30:38Z</span>'), tiles);
+
   const narrow = csvOf([{ t: 100, c: 'US' }]);
   ok("one link's own export does not repeat its own name",
      !narrow.includes('"Domain"'), narrow.split('\r\n')[0]);
@@ -89,8 +128,8 @@ section('the pieces the screen is built from');
 const root = new Harness();
 await root.signIn('root@pontera.com');
 
-async function setSettings(extra) {
-  const page = await (await root.req('https://ptra.dev/admin/settings')).text();
+async function setSettings(extra, who = root) {
+  const page = await (await who.req('https://ptra.dev/admin/settings')).text();
   const form = { _csrf: Harness.csrfFor(page, '/admin/settings') };
   for (const m of page.matchAll(/<input[^>]*name="([^"]+)"[^>]*value="([^"]*)"[^>]*>/g)) {
     if (m[1] === '_csrf') continue;
@@ -101,7 +140,7 @@ async function setSettings(extra) {
     const sel = m[0].match(/<option value="([^"]*)"[^>]*selected/);
     if (sel) form[m[1]] = sel[1];
   }
-  return root.req('https://ptra.dev/admin/settings', { form: { ...form, ...extra } });
+  return who.req('https://ptra.dev/admin/settings', { form: { ...form, ...extra } });
 }
 
 const mkLink = async (who, form) =>
@@ -112,6 +151,18 @@ const mkLink = async (who, form) =>
       dir: 'ptra.cc/',
       status: '302',
       ...form,
+    },
+  });
+
+const mkDir = async (who, path) =>
+  who.req('https://ptra.dev/admin/directories/new', {
+    form: {
+      _csrf: Harness.csrfFor(
+        await (await who.req('https://ptra.dev/admin/directories')).text(),
+        '/admin/directories/new'
+      ),
+      host: 'ptra.cc',
+      path,
     },
   });
 
@@ -346,6 +397,121 @@ section('the counters are read in one pass');
      (await clickTotals(cfg, [], {})).total === 0);
   ok('the counter key is the one the rest of the service writes',
      K.clicks('ptra.cc', 'oncall') === 'cnt:ptra.cc:oncall');
+}
+
+/* ------------------------------------------------- a screen with a lot on it */
+section('a busy screen stays legible: every figure, every page, several answers');
+{
+  // Its own store, because this one is about what a screen does with more
+  // rows than fit on it and the sections above count what they wrote.
+  const busy = new Harness();
+  await busy.signIn('root@pontera.com');
+  await setSettings(
+    { hitLogEnabled: '1', hitRetentionDays: '14', hitIp: 'hashed', hitReferrer: '1', hitClient: '1' },
+    busy
+  );
+  await mkDir(busy, 'eng');
+  await mkDir(busy, 'sales');
+  await mkLink(busy, { path: 'deploy', dir: 'ptra.cc/eng', target: 'https://example.com/deploy' });
+  await mkLink(busy, { path: 'deck', dir: 'ptra.cc/sales', target: 'https://example.com/deck' });
+
+  const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36';
+  for (let i = 0; i < 105; i++) {
+    await busy.req('https://ptra.cc/eng/deploy', {
+      country: 'US',
+      cf: { continent: 'NA', city: 'Boston', asOrganization: 'Example Cable', colo: 'BOS' },
+      headers: { 'User-Agent': UA, Referer: 'https://news.example/story/1' },
+    });
+  }
+  await busy.req('https://ptra.cc/sales/deck', { country: 'GB', headers: { 'User-Agent': UA } });
+
+  const page = await tabAt(busy);
+
+  // What a column is worth, printed rather than left to a tooltip.
+  const vals = page.match(/<div class="cols-vals[^"]*">([\s\S]*?)<\/div>/);
+  const plot = page.match(/<div class="cols-plot">([\s\S]*?)<\/div>\s*<div class="cols-axis/);
+  ok('a chart prints a figure for its columns', !!vals, 'no row of figures');
+  ok('one for every column there is',
+     vals && plot &&
+       (vals[1].match(/<span/g) || []).length ===
+         (plot[1].match(/<span class="col"/g) || []).length,
+     vals && plot
+       ? (vals[1].match(/<span/g) || []).length + ' vs ' + (plot[1].match(/<span class="col"/g) || []).length
+       : 'nothing to compare');
+  ok('a day nothing happened on says nothing happened',
+     page.includes('class="z">0<'), 'an empty column said nothing at all');
+  ok('the busiest column carries its real figure', page.includes('>106</span>') ||
+     page.includes('>105</span>'), 'the peak was not printed');
+  ok('a crowded row is marked so it can step back when it has to',
+     page.includes('class="cols-vals dense"'), 'a month of columns was not marked crowded');
+  ok('and the axis underneath it keeps its labels',
+     page.includes('class="cols-axis dense"'), 'the axis was not marked');
+
+  // The table is paged rather than cut off at a hundred with no way on.
+  ok('the table has a foot', page.includes('class="tablefoot"'));
+  ok('which says where in the rows the reader is',
+     page.includes('1&ndash;100 of 106'), 'no count of what is shown');
+  ok('there is a way to the next page', page.includes('>Next</a>'));
+  ok('and to the last one', page.includes('>Last</a>'));
+  ok('while the way back is spent rather than missing',
+     page.includes('aria-disabled="true">First<') &&
+       page.includes('aria-disabled="true">Previous<'),
+     'the first page offered a page before it');
+
+  const second = await tabAt(busy, '?page=2');
+  ok('the second page is the rest of them',
+     second.includes('101&ndash;106 of 106'), 'the second page showed the wrong rows');
+  ok('and offers the way back', second.includes('>First</a>') && second.includes('>Previous</a>'));
+  ok('while the way on is spent',
+     second.includes('aria-disabled="true">Next<') &&
+       second.includes('aria-disabled="true">Last<'),
+     'a page past the last one was offered');
+  const past = await tabAt(busy, '?page=99');
+  ok('a page past the end lands on the last one rather than on nothing',
+     past.includes('101&ndash;106 of 106'), 'an out-of-range page emptied the table');
+  ok('changing how many rows starts again at the first page',
+     page.includes('href="/admin/stats?rows=250"'), 'a resize kept the page number');
+
+  // Several answers to one question, chosen on the screen itself.
+  ok('domains are chosen several at a time', page.includes('name="host" multiple'));
+  ok('so are directories', page.includes('name="r" multiple'));
+  ok('and links', page.includes('name="k" multiple'));
+  ok('the directories offered are the ones in view',
+     page.includes('<option value="eng">eng</option>') &&
+       page.includes('<option value="sales">sales</option>'),
+     'the directory list was not drawn from the links');
+
+  const both = await tabAt(busy, '?r=eng&r=sales');
+  ok('two directories at once keeps both', both.includes('Boston') && both.includes('ptra.cc/sales/deck'),
+     'naming two directories lost one of them');
+  const one = await tabAt(busy, '?r=sales');
+  ok('and one keeps only that one',
+     one.includes('ptra.cc/sales/deck') && !one.includes('Boston'),
+     'a directory filter let another directory through');
+  ok('each answer is a chip of its own',
+     (both.match(/class="chip"/g) || []).length >= 2, 'two values made one chip');
+
+  // The window, including the two that are shorter than a day.
+  ok('an hour is on offer', page.includes('>Last hour<'));
+  ok('so is a day', page.includes('>Last 24 hours<'));
+  ok('and a range of one\'s own', page.includes('>Custom range</option>'));
+  const hour = await tabAt(busy, '?win=1h');
+  ok('an hour keeps what happened in it', hour.includes('Boston'), 'the last hour was empty');
+  const custom = await tabAt(busy, '?win=custom&from=2020-01-01T00:00&to=2020-01-02T00:00');
+  ok('a range that is over shows nothing rather than everything',
+     custom.includes('<tbody></tbody>'), 'a custom range was ignored');
+  ok('and says what it was narrowed to', custom.includes('Period'), 'no chip for the window');
+
+  // Where the address lives now.
+  ok('the address has a card of its own', page.includes('<h2>Who arrived</h2>'));
+  ok('rather than sitting under what the visitor was served',
+     page.indexOf('<h2>Who arrived</h2>') > page.indexOf('<h2>What they were served</h2>'),
+     'the visitor panel is still inside another card');
+  ok('a cell that holds two facts separates them',
+     page.includes('class="sub-cell"'), 'the second line ran into the first');
+  ok('a time reads left to right whatever the text around it does',
+     page.includes('<td class="when">'), 'the time column has no direction of its own');
+  ok('and so does an address', page.includes('<td class="addr">'));
 }
 
 console.log('\nstatistics tab: ' + passed + ' passed, ' + failed + ' failed');

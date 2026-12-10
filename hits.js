@@ -494,6 +494,8 @@ export const FACETS = [
     of: (r) => (r.h && r.w ? r.h + '/' + r.w : ''), name: (v) => v },
   { key: 'domain', param: 'm', title: 'Domain', blank: 'Not recorded', wide: true,
     of: (r) => r.h || '', name: (v) => v },
+  { key: 'directory', param: 'r', title: 'Directory', blank: 'No directory', wide: true,
+    of: (r) => dirOf(r.w), name: (v) => v },
   { key: 'country', param: 'c', title: 'Country', blank: 'Unknown',
     of: (r) => r.c || '', name: countryName },
   { key: 'place', param: 'y', title: 'City and region', blank: 'Not recorded',
@@ -524,6 +526,19 @@ export const FACETS = [
 
 export const FACET_BY_KEY = new Map(FACETS.map((f) => [f.key, f]));
 
+/**
+ * The directory a shortcut sits in, or '' for one at the top level.
+ *
+ * Everything before the last slash, so `sales/emea/deck` reads as
+ * `sales/emea` rather than as `sales`: a filter that silently widened to
+ * the outermost folder would answer a question nobody asked.
+ */
+export function dirOf(pathLc) {
+  const value = String(pathLc || '');
+  const cut = value.lastIndexOf('/');
+  return cut > 0 ? value.slice(0, cut) : '';
+}
+
 /** How a facet value reads on a screen, including the one that is absent. */
 export function facetLabel(facet, value) {
   if (value === '' || value === null || value === undefined) return facet.blank;
@@ -536,35 +551,121 @@ export function dayOf(ts) {
   return new Date(ts * 1000).toISOString().slice(0, 10);
 }
 
-function validDay(raw) {
+/** A date on its own, or a date and a time, both read as UTC. */
+function validMoment(raw) {
   const value = String(raw || '').trim();
-  return /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value)) return value;
+  return '';
 }
+
+/** The first second a moment covers. */
+export function momentStart(value) {
+  if (!value) return 0;
+  const iso = value.length === 10 ? value + 'T00:00:00Z' : value + ':00Z';
+  const ms = Date.parse(iso);
+  return Number.isFinite(ms) ? Math.floor(ms / 1000) : 0;
+}
+
+/** The last second a moment covers: a bare date means all of that day. */
+export function momentEnd(value) {
+  if (!value) return 0;
+  const iso = value.length === 10 ? value + 'T23:59:59Z' : value + ':59Z';
+  const ms = Date.parse(iso);
+  return Number.isFinite(ms) ? Math.floor(ms / 1000) : 0;
+}
+
+/**
+ * The windows a statistics screen offers.
+ *
+ * `seconds` is how far back a relative window reaches. `days` is how much
+ * of the daily counter to draw alongside it - the counters are kept per
+ * day and cannot answer anything shorter, so an hour and a day both show
+ * the one column, and the screen says so rather than implying otherwise.
+ */
+export const RANGES = [
+  { key: '1h', label: 'Last hour', seconds: 3600, days: 1 },
+  { key: '24h', label: 'Last 24 hours', seconds: 86400, days: 1 },
+  { key: '7d', label: '7 days', seconds: 7 * 86400, days: 7 },
+  { key: '30d', label: '30 days', seconds: 30 * 86400, days: 30 },
+  { key: '90d', label: '90 days', seconds: 90 * 86400, days: 90 },
+  { key: 'all', label: 'Everything recorded', seconds: 0, days: 30 },
+  { key: 'custom', label: 'Custom range', seconds: 0, days: 30 },
+];
+
+export const RANGE_BY_KEY = new Map(RANGES.map((r) => [r.key, r]));
+
+/** The default window: everything the records still hold. */
+export const DEFAULT_RANGE = 'all';
+
+/** How many values one facet may be narrowed to at once. */
+export const MAX_PICKS = 20;
 
 export const BOT_MODES = ['all', 'none', 'only'];
 
 /**
  * Read a filter off a query string. Everything is optional, every value is
  * bounded, and anything unrecognised is simply not a filter.
+ *
+ * A facet name repeated is a list of alternatives rather than a narrowing:
+ * `?m=one.example&m=two.example` asks for either domain, which is what lets
+ * one screen cover several domains, directories or links at once.
  */
-export function parseFilter(params) {
+export function parseFilter(params, { now: nowSec = Math.floor(Date.now() / 1000) } = {}) {
   const picks = {};
   for (const facet of FACETS) {
-    const raw = params.get(facet.param);
-    if (raw === null || raw === '') continue;
-    picks[facet.key] = String(raw).slice(0, 120);
+    const raw = params
+      .getAll(facet.param)
+      .map((v) => String(v).slice(0, 120))
+      .filter((v) => v !== '');
+    // Duplicates are dropped so a link carrying a value twice does not read
+    // differently from one carrying it once.
+    if (raw.length) picks[facet.key] = [...new Set(raw)].slice(0, MAX_PICKS);
   }
   const bots = String(params.get('bots') || 'all');
-  let from = validDay(params.get('from'));
-  let to = validDay(params.get('to'));
+  let from = validMoment(params.get('from'));
+  let to = validMoment(params.get('to'));
   // A range typed backwards is a range, not an empty screen.
-  if (from && to && from > to) [from, to] = [to, from];
+  if (from && to && momentStart(from) > momentStart(to)) [from, to] = [to, from];
+
+  // A screen from before there were named windows carries only from and to,
+  // and still means what it meant: a range somebody chose.
+  const asked = String(params.get('win') || '');
+  // Before there were named windows the day buttons wrote ?days=; a link
+  // somebody kept still means the stretch of time it named.
+  const legacy = { 7: '7d', 30: '30d', 90: '90d' }[Number.parseInt(params.get('days'), 10)];
+  const win = RANGE_BY_KEY.has(asked)
+    ? asked
+    : from || to
+      ? 'custom'
+      : legacy || DEFAULT_RANGE;
+  const range = RANGE_BY_KEY.get(win);
+
   return {
     picks,
     bots: BOT_MODES.includes(bots) ? bots : 'all',
     from,
     to,
+    win,
+    // Resolved once here so that matching a row stays a pure comparison and
+    // every row on one screen is measured against the same instant.
+    since: range.seconds ? nowSec - range.seconds : win === 'custom' ? momentStart(from) : 0,
+    until: win === 'custom' ? momentEnd(to) : 0,
   };
+}
+
+/**
+ * How many days of the daily counter to draw beside a window.
+ *
+ * The counters are kept per day, so anything shorter than a day shows the
+ * one column. That is a real limit of what is stored rather than a choice,
+ * and the screens that use this say so next to the chart.
+ */
+export function rangeDays(filter, { now: nowSec = Math.floor(Date.now() / 1000) } = {}) {
+  const range = RANGE_BY_KEY.get(filter.win) || RANGE_BY_KEY.get(DEFAULT_RANGE);
+  if (filter.win !== 'custom' || !filter.since) return range.days;
+  const until = filter.until || nowSec;
+  return Math.min(90, Math.max(1, Math.ceil((until - filter.since) / 86400)));
 }
 
 /** Is this filter asking for anything at all? */
@@ -572,8 +673,8 @@ export function filtered(filter) {
   return (
     Object.keys(filter.picks).length > 0 ||
     filter.bots !== 'all' ||
-    !!filter.from ||
-    !!filter.to
+    !!filter.since ||
+    !!filter.until
   );
 }
 
@@ -581,16 +682,16 @@ export function filtered(filter) {
 export function matches(row, filter) {
   if (filter.bots === 'only' && !row.x) return false;
   if (filter.bots === 'none' && row.x) return false;
-  if (filter.from || filter.to) {
-    const day = dayOf(row.t);
-    if (filter.from && day < filter.from) return false;
-    if (filter.to && day > filter.to) return false;
-  }
+  // Compared as instants, not as dates, so "the last hour" is an hour.
+  if (filter.since && !(row.t >= filter.since)) return false;
+  if (filter.until && !(row.t <= filter.until)) return false;
   for (const facet of FACETS) {
     const want = filter.picks[facet.key];
     if (want === undefined) continue;
     const have = facet.of(row) || '';
-    if (want === NONE ? have !== '' : have !== want) return false;
+    // Several values of one facet are alternatives: any of them will do.
+    // NONE stands for the value being absent, so it matches an empty one.
+    if (!want.some((v) => (v === NONE ? have === '' : have === v))) return false;
   }
   return true;
 }
