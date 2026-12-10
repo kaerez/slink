@@ -22,7 +22,6 @@ import {
   isUnlocked,
   LEGACY_PASSWORD_PARAM,
   mintUnlock,
-  PASSWORD_PARAM,
   passwordMatches,
   UNLOCK_TTL_SECONDS,
 } from './linkpass.js';
@@ -84,21 +83,26 @@ export function applyQuery(target, incoming) {
  * Drop our own parameter names so they are never forwarded to a
  * destination.
  *
- * `slink-go` is the continue flag. A password travels in the fragment,
- * which never reaches us, so `?ptrap=` in a query was always a mistyped
- * `#` and is dropped from any link at all; nothing else was ever going to
- * send it. Its replacement, `p`, is a name real URLs use for their own
- * purposes, so it is only dropped from a link that actually has a
- * password: there, carrying the password into somebody else's logs is
- * worse than losing a parameter, and everywhere else `?p=` is forwarded
- * untouched.
+ * There are two, and `slink-go`, the continue flag, is one of them.
+ *
+ * The other is the old password name. A password travels in the fragment -
+ * `#p=` - which a browser never sends, so no password ever arrives in a
+ * query string and there is nothing to strip for its sake. `ptrap` is
+ * dropped only because it is a name this service invented and no real URL
+ * uses: seeing it in a query means somebody typed `?` where they meant
+ * `#`, and forwarding it would hand that mistake to the destination.
+ *
+ * Its replacement, `p`, is deliberately not dropped. It is one of the most
+ * ordinary parameter names on the web - a page id, a page number, a
+ * product - and a link that forwards its query is expected to forward it.
+ * Removing it would break real destinations to guard against a typo that
+ * the fragment design already rules out.
  */
-export function stripOwnParams(search, { password = true } = {}) {
+export function stripOwnParams(search) {
   if (!search) return '';
   const params = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search);
   params.delete(GO_PARAM);
   params.delete(LEGACY_PASSWORD_PARAM);
-  if (password) params.delete(PASSWORD_PARAM);
   const out = params.toString();
   return out ? '?' + out : '';
 }
@@ -200,7 +204,7 @@ export async function handleRedirect(ctx) {
   }
   const behaviour = resolveLink(policy, link, exempt);
 
-  const incoming = stripOwnParams(url.search, { password: hasPassword(link) });
+  const incoming = stripOwnParams(url.search);
   // Which destination this particular visitor gets: their device slot,
   // falling back to the default.
   const picked = resolveTarget(link, { device: deviceClass(ctx.request) });
@@ -355,8 +359,8 @@ export async function handleUnlock(ctx, body) {
     maxAge: UNLOCK_TTL_SECONDS,
     sameSite: 'Lax',
   });
-  // Carry the query over, minus our own names: a mistyped `?p=` must not
-  // ride along to the destination of a link that has a password.
+  // Carry the query over, minus our own names, so the unlocked view is the
+  // link the visitor asked for.
   const headers = new Headers({ Location: '/' + path + stripOwnParams(url.search) });
   headers.append('Set-Cookie', cookie);
   return new Response(null, { status: 303, headers });

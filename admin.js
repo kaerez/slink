@@ -11,6 +11,7 @@ import { adminDomains } from './admin-domains.js';
 import { adminLinks } from './admin-links.js';
 import { adminPasskeys } from './admin-passkeys.js';
 import { adminSearch } from './admin-search.js';
+import { adminStats } from './admin-stats.js';
 import { adminUsers } from './admin-users.js';
 import { EXIT_HREF, impersonationNotice, withPrefix, withoutPrefix } from './impersonate.js';
 import { tokenFor } from './auth.js';
@@ -206,6 +207,7 @@ export function adminNav(ctx, current) {
   const items = [
     { href: '/admin', label: 'Overview', key: 'overview' },
     { href: '/admin/links', label: 'Links', key: 'links' },
+    { href: '/admin/stats', label: 'Statistics', key: 'stats' },
     { href: '/admin/directories', label: 'Directories', key: 'directories' },
     { href: '/admin/search', label: 'Search', key: 'search' },
   ];
@@ -421,6 +423,7 @@ ${flashFrom(ctx.url)}
   <div class="actions">
     <a class="btn" href="/admin/links/new">Create a link</a>
     <a class="btn secondary" href="/admin/links">All your links</a>
+    <a class="btn secondary" href="/admin/stats">Statistics</a>
   </div>
 </div>
 
@@ -465,6 +468,7 @@ export async function handleAdmin(ctx) {
   const path = ctx.url.pathname.replace(/\/+$/, '') || '/admin';
 
   if (path === '/admin') return overview(ctx);
+  if (path.startsWith('/admin/stats')) return adminStats(ctx, path);
   if (path.startsWith('/admin/search')) return adminSearch(ctx, path);
   if (path.startsWith('/admin/links')) return adminLinks(ctx, path);
   if (path.startsWith('/admin/directories')) return adminDirectories(ctx, path);

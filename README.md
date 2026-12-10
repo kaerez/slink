@@ -519,14 +519,16 @@ as the five it meant at the time, until the screen is saved once.
 visitor's parameters are merged into the destination and the destination's
 own win: a link pointing at `https://www.google.com/?a=b` sends
 `?qqqq=dddd` on as `?a=b&qqqq=dddd`, while `?a=c` is discarded because the
-link already says what `a` is. `slink-go`, the continue flag, is ours and is
-never forwarded. So is `ptrap`, the name a link password used to travel
-under in the fragment: a fragment never reaches us, so `?ptrap=` was always
-a mistyped `#`, and passing it on would put the password in the
-destination's logs. The name it travels under now is `p`, which other
-people's URLs use for their own purposes, so that one is only dropped from
-a link that actually has a password — on an open link `?p=` is forwarded
-like any other parameter.
+link already says what `a` is. Two names are ours and are never
+forwarded. `slink-go` is the continue flag. `ptrap` is the name a link
+password used to travel under in the fragment, and it is dropped because
+nothing else on the web uses it: in a query string it means somebody typed
+`?` where they meant `#`, and passing it on would hand that mistake to the
+destination. The name a password travels under now, `p`, is **not** dropped.
+A password rides in the fragment, which a browser never sends, so no
+password ever arrives in a query string; `p` is meanwhile one of the most
+ordinary parameter names there is, and a link that forwards its query is
+expected to forward it.
 
 **A fragment** is never sent to a server at all. The browser keeps it and
 re-attaches it after a redirect, so `example.com/aa#section-3` lands on the
@@ -683,21 +685,42 @@ The page works without JavaScript via a meta refresh.
 
 ## Statistics
 
-Every link has a **Hits** card on its edit screen and an **Arrivals in
-detail** screen behind it (`/admin/links/stats`). Two separate things feed
-them.
+There are two screens. **Statistics** is its own tab (`/admin/stats`) and
+covers every link you can reach at once. Each link also has a **Hits** card
+on its edit screen and an **Arrivals in detail** screen behind it
+(`/admin/links/stats`), which goes further back for that one link. Two
+separate things feed both, and the screens never blend them, because they
+are not the same kind of fact.
 
 **The counter** (`cnt:`) is always there unless it is switched off, holds a
 running total and ninety days of daily buckets, and costs one read and one
-write per arrival. It is a floor rather than a count — see Known limits.
+write per arrival. It is a floor rather than a count — see Known limits. It
+is what the leaderboard, the totals and the daily chart are drawn from, so
+those work on an installation that records nothing else.
 
-**The per-arrival record** (`hit:`) is off until an administrator turns it
-on in Settings. When it is on, each arrival is written to its own key, so
-there is no read-modify-write to lose: KV's one-write-per-second ceiling is
-per key and no two arrivals share one. The screen reads the most recent
-3,000 of them — three `list` calls, because each key carries its whole row
-in its metadata, so a page costs no reads at all — and from that one window
-it draws the summary, every breakdown, the table and the CSV.
+**The per-arrival record** is off until an administrator turns it on in
+Settings. When it is on, each arrival is written to its own key, so there is
+no read-modify-write to lose: KV's one-write-per-second ceiling is per key
+and no two arrivals share one. It is written twice, under two keys that
+differ only in what they sort by:
+
+- `hit:<host>:<pathLc>:<invTs>:<rand>` sorts by link, and is what one
+  link's screen reads.
+- `arr:<host>:<invTs>:<rand>` sorts by domain and then time, and is what
+  the tab reads. A listing of the first would return one link's whole
+  history before the next link's newest row, so a screen covering every
+  link cannot be built from it at any sensible cost.
+
+The second costs one extra KV write per arrival. In exchange a screen
+covering a thousand links reads the same handful of keys as one covering
+ten. The `<invTs>:<rand>` tail is the same on both, so one key names the
+other without a lookup: deleting a link's records deletes both copies, and
+the two expire together.
+
+Either way a screen reads the most recent 3,000 rows — three `list` calls,
+because each key carries its whole row in its metadata, so a page costs no
+reads at all — and from that one window it draws the summary, every
+breakdown, the table and the CSV.
 
 Each arrival holds:
 
@@ -716,8 +739,43 @@ Each arrival holds:
 | Crawler | whether it was an unfurl or a bot rather than a person |
 | Visitor | only in the form the setting below asks for |
 
+The `arr:` copy carries the domain and the path as well, since its key no
+longer says which link it belongs to. The widest record that can be built
+this way is 843 bytes against KV's 1,024-byte metadata cap, which a test
+asserts.
+
 A crawler or a chat client unfurling the link is recorded and marked, and
 counted apart from the rest rather than quietly inflating it.
+
+### The tab
+
+`/admin/stats` opens on the counters: how many clicks across the links in
+view, how many links have had one and how many have not, the busiest link,
+the daily shape over 7, 30 or 90 days, and two leaderboards — **top links**
+and **by directory**. Every bar opens that link's own screen.
+
+Below that, the same machinery as the per-link screen, over every link at
+once: the glance figures, the daily, hourly and weekday charts, and a panel
+for each of fifteen dimensions — the thirteen a single link has, plus
+**link** and **domain**, which only mean something across more than one.
+
+**Which links** is a control beside the filters, with the same three scopes
+as the links list: the links you own, the directories you administer, or —
+for an administrator — every link. A domain picker sits next to it.
+
+Permission is applied to the rows, not to the query. KV cannot be asked for
+"arrivals on links this person may manage", so the window is read per
+domain and narrowed afterwards. That matters and the screen says so: on a
+busy installation the 3,000 most recent arrivals on a domain may contain
+only a handful of yours, and a quiet link of yours may be entirely absent
+from the tab while its own screen still shows every arrival it has. The
+line above the filters gives both numbers — how many are yours, out of how
+many were read — rather than leaving the reader to assume the first is the
+whole story. An administrator asking for every link skips the narrowing,
+which is the only way the figures describe the whole installation.
+
+The leaderboard reads one counter per link, run together, and covers the
+first 400 links in scope; it says so when there are more.
 
 ### Reading it
 
@@ -735,9 +793,12 @@ colleague.
 
 A filter narrows the window rather than reaching past it — it is still the
 most recent 3,000 arrivals, and the screen says so. The table shows 100,
-250 or 1,000 of them, and **Download as CSV**
-(`/admin/links/stats.csv`) gives every row the screen is showing, under the
-same filter, with the columns there is no room for on screen. Cells that
+250 or 1,000 of them, and **Download as CSV** (`/admin/links/stats.csv`, or
+`/admin/stats.csv` from the tab) gives every row the screen is showing,
+under the same filter, with the columns there is no room for on screen. The
+tab's export adds a domain and a link column and goes through the same
+permission narrowing as the screen, so an export can never reach further
+than the page it was downloaded from. Cells that
 begin `=`, `+`, `-` or `@` are prefixed with an apostrophe: a network name
 and a referring host are chosen by whoever sent the request, and a
 spreadsheet treats those as formulae to run.
@@ -760,7 +821,9 @@ no address even once it is on — and the choices are explicit:
 
 Each record is written with the retention as its KV lifetime, so shortening
 the period does not shorten what is already stored. A link's own screen can
-delete its records on demand, and deleting a link deletes them with it.
+delete its records on demand — both copies, so a deleted arrival stops
+being legible on the tab as well — and deleting a link deletes them with
+it.
 Reading them is the same permission as changing the link — owner, directory
 administrator, administrator — not everyone who can see the link in a
 listing.

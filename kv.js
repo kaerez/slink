@@ -17,6 +17,7 @@
  *   otp:<loginId>                      OTP challenge (TTL)
  *   cnt:<host>:<pathLc>                approximate click counter
  *   hit:<host>:<pathLc>:<invTs>:<r>    one arrival (TTL, newest first)
+ *   arr:<host>:<invTs>:<r>             the same arrival, by domain (TTL)
  *   rl:<bucket>                        rate limit counter (TTL)
  *   aud:<invTs>:<rand>                 audit entry (TTL, newest first)
  *   pky:<credentialId>                 passkey, found by what the browser sends
@@ -86,6 +87,21 @@ export const K = {
    *  records of `a` out of a listing for `a/b` and the other way round. */
   hit: (host, pathLc, inv, rand) => 'hit:' + host + SEP + pathLc + SEP + inv + SEP + rand,
   hitPrefix: (host, pathLc) => 'hit:' + host + SEP + pathLc + SEP,
+  /**
+   * The same arrival again, indexed by domain instead of by link.
+   *
+   * A screen that covers every link cannot be built from `hit:`: that
+   * prefix sorts by link first, so a listing of it returns one link's whole
+   * history before the next link's newest row. This one sorts by time
+   * within a domain, so the arrivals across every link come back newest
+   * first in a few list calls.
+   *
+   * The `<invTs>:<rand>` tail is deliberately the same on both, so one key
+   * names the other without a lookup: deleting a link's records deletes
+   * these as well, and the two expire together.
+   */
+  arrival: (host, inv, rand) => 'arr:' + host + SEP + inv + SEP + rand,
+  arrivalPrefix: (host) => 'arr:' + host + SEP,
   audit: (invTs, rand) => 'aud:' + invTs + SEP + rand,
   auditPrefix: () => 'aud:',
 };

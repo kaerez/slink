@@ -317,16 +317,18 @@ section('a password can travel in the link fragment');
   ok('the script waits for the challenge', JS.includes('cf-turnstile-response'));
   ok('the script never puts it in a URL', !JS.includes('?' + HASH_PREFIX));
 
-  // A fragment never reaches us, so `?ptrap=` in the query is always a
-  // mistyped `#`. It must not ride through the unlock and on to the
-  // destination, where it would land in somebody else's logs.
+  // A fragment never reaches us, so a password never arrives in a query
+  // string and there is nothing there to strip for its sake. `ptrap` is
+  // dropped anyway, on every link, because it is a name this service
+  // invented: in a query it means somebody typed `?` for `#`, and
+  // forwarding it would hand that mistake to the destination.
   await create({ path: 'fragq', target: 'example.com/fragq', forwardQuery: '1' });
   await setPw('fragq', 'q-secret');
   const typo = peer(root);
-  const askedQ = await typo.req('https://ptra.cc/fragq?p=q-secret&ptrap=q-secret&keep=1');
+  const askedQ = await typo.req('https://ptra.cc/fragq?ptrap=q-secret&keep=1');
   const bodyQ = await askedQ.text();
   ok('a query password does not open the link', bodyQ.includes('f_linkpw'));
-  const unlockedQ = await typo.req('https://ptra.cc/fragq?p=q-secret&ptrap=q-secret&keep=1', {
+  const unlockedQ = await typo.req('https://ptra.cc/fragq?ptrap=q-secret&keep=1', {
     form: {
       _csrf: Harness.csrf(bodyQ),
       'slink-unlock': '1',
@@ -335,18 +337,21 @@ section('a password can travel in the link fragment');
     },
   });
   const backTo = unlockedQ.headers.get('Location') || '';
-  ok('and is dropped from the unlock redirect',
-     !backTo.includes('ptrap') && !backTo.includes('p=q-secret'), backTo);
+  ok('and is dropped from the unlock redirect', !backTo.includes('ptrap'), backTo);
   ok('while the rest of the query survives', backTo.includes('keep=1'), backTo);
   const landed = await typo.req('https://ptra.cc' + backTo);
   const dest = landed.headers.get('Location') || '';
-  ok('so it never reaches the destination', !dest.includes('ptrap') && !dest.includes('q-secret'), dest);
+  ok('so it never reaches the destination', !dest.includes('ptrap'), dest);
   ok('while the rest of the query still does', dest.includes('keep=1'), dest);
 
-  // `p` is a name other people's URLs really use, so it only counts as
-  // ours on a link that has a password to leak. An open link forwards it
-  // like any other parameter; the old name is ours on every link, because
-  // nothing else was ever going to send it.
+  // `p` is one of the most ordinary parameter names on the web, and the
+  // password rides in the fragment, so it is forwarded untouched - on a
+  // link with a password just as much as on one without.
+  const pwq = await typo.req('https://ptra.cc/fragq?p=42&keep=9');
+  const pwqDest = pwq.headers.get('Location') || '';
+  ok('a protected link forwards p untouched once open', pwqDest.includes('p=42'), pwqDest);
+  ok('and the rest of its query as well', pwqDest.includes('keep=9'), pwqDest);
+
   await create({ path: 'openq', target: 'example.com/openq', forwardQuery: '1' });
   const openq = await peer(root).req('https://ptra.cc/openq?p=42&ptrap=x&keep=3');
   const openDest = openq.headers.get('Location') || '';
